@@ -39,6 +39,7 @@ func main() {
 	mailboxSocket := flag.String("mailbox-socket", "mailbox.sock", "local Unix domain socket path the mailbox server listens on, forwarded to an auto-started orchestrator")
 	maxTurnsCeiling := flag.Int("max-turns-ceiling", 200, "hard cap on a spawn's max_turns input, forwarded to an auto-started orchestrator")
 	timeoutCeiling := flag.Int("timeout-ceiling-seconds", 0, "hard cap on a spawn's timeout_seconds input, forwarded to an auto-started orchestrator; 0 (the default) means no ceiling")
+	instructionsProviders := flag.String("instructions-providers", "claude-acp,codex-acp", "goose_provider values whose recipe instructions are folded into the worker prompt, forwarded to an auto-started orchestrator; \"none\" disables")
 	workdir := flag.String("workdir", "", "override the spawned goose run child's working directory, forwarded to an auto-started orchestrator; empty (the default) leaves it at the task's own isolated run directory")
 	outputLimit := flag.Int64("output-limit", artifacts.DefaultOutputLimit, "maximum bytes of a spawned recipe's stdout captured to disk, forwarded to an auto-started orchestrator; must be positive")
 	flag.Parse()
@@ -78,6 +79,7 @@ func main() {
 		maxTurnsCeiling:        *maxTurnsCeiling,
 		timeoutCeilingSeconds:  *timeoutCeiling,
 		workdir:                *workdir,
+		instructionsProviders:  *instructionsProviders,
 		outputLimit:            *outputLimit,
 	}
 	if err := run(*socket, *orchestratorBinary, forwarded); err != nil {
@@ -98,6 +100,7 @@ type orchestratorFlags struct {
 	maxTurnsCeiling                          int
 	timeoutCeilingSeconds                    int
 	workdir                                  string
+	instructionsProviders                    string
 	outputLimit                              int64
 }
 
@@ -180,6 +183,7 @@ func (f orchestratorFlags) args() []string {
 		"--max-turns-ceiling", strconv.Itoa(f.maxTurnsCeiling),
 		"--timeout-ceiling-seconds", strconv.Itoa(f.timeoutCeilingSeconds),
 		"--workdir", f.workdir,
+		"--instructions-providers", f.instructionsProviders,
 		"--output-limit", strconv.FormatInt(f.outputLimit, 10),
 	}
 }

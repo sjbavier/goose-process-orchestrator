@@ -2,6 +2,8 @@
 
 A local MCP task server with SQLite-backed task records, bounded scheduling, and explicit cancellation. Two transport modes are available: a stdio-only mode (`--mcp-stdio`) whose server exists only while its owning foreground process is alive, and a persistent Unix-socket mode (`--listen`, normally reached through `cmd/mcp-shim`, see below) whose task state and live process registry survive any one client disconnecting and reconnecting. Neither mode is a network listener, an authenticated remote transport, or a crash/reboot-surviving daemon.
 
+> **New here?** Start with the picture-first [GPO visual guide](docs/GPO-GUIDE.md); this README is the full reference.
+
 ## Current scope
 
 The server exposes only the typed `server_info`, `spawn`, `status`, `result`, `wait`, `cancel`, `list`, `logs`, `progress`, and `send_message` tools, in both transport modes. `spawn` starts an actual owned OS process via `internal/orchestrator`'s adapter against an allowlisted `goose run` recipe, and `cancel` reaches that process's owned group, not just its database row. `list` is read-only: it returns tasks newest first, with an optional `status` filter and a `limit` capped at a server-side maximum, so a client that lost a task ID (chat compaction, a new session, a different client) can rediscover it without direct SQLite access. `send_message` queues an instruction for a running task's inbox, delivered at its next checkpoint — see "Task mailbox" below.
@@ -486,7 +488,7 @@ go build -o orchestrator ./cmd/orchestrator
 
 `--max-concurrent`/`--max-turns`/`--runs-max-age`/`--runs-max-count`/`--runs-sweep-interval` here are only forwarded to the orchestrator the shim auto-starts; they have no effect when the shim just dials an already-running orchestrator (that orchestrator's own values, from whichever invocation actually started it, apply).
 
-The shim also forwards `--mailbox-extension-binary`, `--mailbox-socket`, `--max-turns-ceiling`, `--workdir`, and `--output-limit` to any orchestrator it auto-starts, unconditionally, with defaults (`""`, `"mailbox.sock"`, `200`, `""`, `8388608`) matching `cmd/orchestrator`'s own — so an orchestrator the shim auto-starts behaves the same as one started directly with no flags. Pass the shim its own `--mailbox-extension-binary`/`--mailbox-socket`/`--max-turns-ceiling`/`--workdir`/`--output-limit` flags to change what it forwards. The shim rejects a non-positive `--output-limit` itself rather than forwarding it, so the failure reads as the actual reason instead of a dial timeout against an orchestrator that exited immediately.
+The shim also forwards `--mailbox-extension-binary`, `--mailbox-socket`, `--max-turns-ceiling`, `--workdir`, `--instructions-providers`, and `--output-limit` to any orchestrator it auto-starts, unconditionally, with defaults (`""`, `"mailbox.sock"`, `200`, `""`, `8388608`) matching `cmd/orchestrator`'s own — so an orchestrator the shim auto-starts behaves the same as one started directly with no flags. Pass the shim its own `--mailbox-extension-binary`/`--mailbox-socket`/`--max-turns-ceiling`/`--workdir`/`--output-limit` flags to change what it forwards. The shim rejects a non-positive `--output-limit` itself rather than forwarding it, so the failure reads as the actual reason instead of a dial timeout against an orchestrator that exited immediately.
 
 The client's actual stdio child is `mcp-shim`, not `orchestrator`. The first
 client to connect through the shim causes an orchestrator to auto-start; every
