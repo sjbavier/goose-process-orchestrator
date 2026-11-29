@@ -49,6 +49,7 @@ const fakeGooseScript = `#!/bin/sh
 recipe=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --render-recipe) echo "prompt: x"; exit 0 ;;
     --recipe) recipe="$2"; shift 2 ;;
     *) shift ;;
   esac

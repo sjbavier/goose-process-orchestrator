@@ -47,6 +47,7 @@ func main() {
 	runsSweepInterval := flag.Duration("runs-sweep-interval", 15*time.Minute, "how often to apply --runs-max-age/--runs-max-count; only used when one of them is set")
 	mailboxExtensionBinary := flag.String("mailbox-extension-binary", "", "path to the mailbox-extension binary; empty (the default) leaves the mailbox feature entirely disabled, with spawned-recipe argv/env unchanged")
 	mailboxSocket := flag.String("mailbox-socket", "mailbox.sock", "local Unix domain socket path the mailbox server listens on; only used when --mailbox-extension-binary is set")
+	instructionsProviders := flag.String("instructions-providers", strings.Join(goose.DefaultInstructionsProviders, ","), "comma-separated goose_provider values whose recipe instructions GPO folds into the worker prompt because the provider drops them; \"none\" disables")
 	workdir := flag.String("workdir", "", "override the spawned goose run child's working directory; empty (the default) uses the task's own isolated run directory under --runs-dir, unchanged from today")
 	outputLimit := flag.Int64("output-limit", artifacts.DefaultOutputLimit, "maximum bytes of a spawned recipe's stdout captured to its run directory's stdout.raw; must be positive (there is no unlimited setting). The live outcome summary is parsed from the full stream regardless of this cap")
 	flag.Parse()
@@ -123,6 +124,7 @@ func main() {
 		mailboxExtensionBinary: *mailboxExtensionBinary,
 		mailboxSocket:          *mailboxSocket,
 		workdir:                *workdir,
+		instructionsProviders:  parseProviders(*instructionsProviders),
 		outputLimit:            *outputLimit,
 	}
 	// The interval only matters once a limit is configured; requiring it to be
@@ -185,6 +187,7 @@ func main() {
 type serverConfig struct {
 	dbPath, recipeRoot, gooseBinary, runsDir string
 	maxConcurrent, maxTurns, maxTurnsCeiling int
+	instructionsProviders                    []string
 	timeoutCeilingSeconds                    int
 	// retention is the run-directory retention policy. Its zero value keeps
 	// every run directory forever, which is the default and the behavior
@@ -255,7 +258,7 @@ func newServer(config serverConfig) (server *mcp.Server, startRetention func(con
 		return nil, nil, nil, nil, fmt.Errorf("initialize local task storage: %w", err)
 	}
 	store := tasks.NewStore(db)
-	launcherConfig := goose.Config{Binary: config.gooseBinary, RecipeRoot: config.recipeRoot, MaxTurns: config.maxTurns, MaxTurnsCeiling: config.maxTurnsCeiling, Workdir: config.workdir}
+	launcherConfig := goose.Config{Binary: config.gooseBinary, RecipeRoot: config.recipeRoot, MaxTurns: config.maxTurns, MaxTurnsCeiling: config.maxTurnsCeiling, Workdir: config.workdir, InstructionsProviders: config.instructionsProviders}
 	// startMailbox stays a no-op unless the mailbox feature is enabled below,
 	// so every existing caller/config keeps today's exact behavior.
 	startMailbox = func(context.Context) {}
@@ -574,4 +577,15 @@ func runSocket(ctx context.Context, socketPath string, config serverConfig) erro
 			_ = server.Run(ctx, &mcp.IOTransport{Reader: conn, Writer: conn})
 		}(conn)
 	}
+}
+
+// parseProviders splits a comma list; "none" or empty yields no providers.
+func parseProviders(list string) []string {
+	var out []string
+	for _, p := range strings.Split(list, ",") {
+		if p = strings.TrimSpace(p); p != "" && p != "none" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

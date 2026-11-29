@@ -19,6 +19,9 @@ type Launch struct {
 	Env []string
 	// RecipeSHA256 is the hex SHA-256 of the recipe bytes at launch build time.
 	RecipeSHA256 string
+	// InstructionsMechanism records how the recipe's instructions reach the
+	// worker: "", "native", "none" or "prompt-prefix" (see instructions.go).
+	InstructionsMechanism string
 }
 type Config struct {
 	Binary, RecipeRoot string
@@ -40,6 +43,10 @@ type Config struct {
 	// unaffected either way. Empty (the common case) keeps today's exact
 	// behavior.
 	Workdir string
+	// InstructionsProviders lists providers (goose_provider) that drop a
+	// recipe's instructions; for these Build folds them into the prompt.
+	// Empty disables the feature and keeps argv unchanged.
+	InstructionsProviders []string
 }
 type Request struct {
 	Recipe         string
@@ -126,10 +133,18 @@ func (c Config) Build(r Request) (Launch, error) {
 		}
 		childDir = workdir
 	}
-	args := []string{"run", "--recipe", recipe, "--no-session", "--max-turns", fmt.Sprint(c.MaxTurns), "--quiet", "--output-format", "stream-json"}
-	args = append(args, parameterArgs(r.Parameters)...)
+	runRecipe, passParams, mechanism := recipe, true, ""
+	if len(c.InstructionsProviders) > 0 {
+		if runRecipe, passParams, mechanism, err = c.foldInstructions(recipe, runDir, childDir, r.Parameters); err != nil {
+			return Launch{}, err
+		}
+	}
+	args := []string{"run", "--recipe", runRecipe, "--no-session", "--max-turns", fmt.Sprint(c.MaxTurns), "--quiet", "--output-format", "stream-json"}
+	if passParams {
+		args = append(args, parameterArgs(r.Parameters)...)
+	}
 	// An interactive approval mode aborts tool calls in headless workers.
-	launch := Launch{Binary: c.Binary, Dir: childDir, Args: args, Env: []string{"GOOSE_MODE=auto"}, RecipeSHA256: recipeSHA}
+	launch := Launch{Binary: c.Binary, Dir: childDir, Args: args, Env: []string{"GOOSE_MODE=auto"}, RecipeSHA256: recipeSHA, InstructionsMechanism: mechanism}
 	// Attach the mailbox and forward its token only when fully configured.
 	if c.ExtensionBinary != "" && c.MailboxSocket != "" && r.MailboxToken != "" {
 		launch.Args = append(launch.Args, "--with-extension", fmt.Sprintf("mailbox:%s --socket %s", c.ExtensionBinary, c.MailboxSocket))

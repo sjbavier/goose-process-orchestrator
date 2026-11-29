@@ -424,6 +424,11 @@ func (s *Store) RecordEffectiveProviderModel(ctx context.Context, id, provider, 
 	return s.recordColumns(ctx, id, `UPDATE tasks SET provider=?, model=? WHERE id=?`, provider, model)
 }
 
+// RecordInstructionsMechanism persists how recipe instructions were delivered.
+func (s *Store) RecordInstructionsMechanism(ctx context.Context, id, mechanism string) (Task, error) {
+	return s.recordColumns(ctx, id, `UPDATE tasks SET instructions_mechanism=? WHERE id=?`, mechanism)
+}
+
 // RecordGooseVersion persists the goose version in effect at launch.
 func (s *Store) RecordGooseVersion(ctx context.Context, id, version string) (Task, error) {
 	return s.recordColumns(ctx, id, `UPDATE tasks SET goose_version=? WHERE id=?`, version)
@@ -480,7 +485,7 @@ func (s *Store) recordColumns(ctx context.Context, id, query string, args ...any
 const taskColumnsSQL = `SELECT id, recipe, idempotency_key, status, created_at, updated_at, started_at, ended_at, cancel_requested_at, exit_code, result, failure, max_turns, parameters, file_parameters, pid, pgid, process_start_ticks, inbox_policy,
 	final_text, final_text_truncated, outcome, complete_seen, total_tokens, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
 	tool_call_count, last_event_at, stalled_max_turns, stdout_truncated, bytes_dropped,
-	recipe_sha256, provider, model, goose_version, expect_recipe_sha256, expect_provider, expect_model, timeout_seconds, leftover_pids, leftover_detection`
+	recipe_sha256, provider, model, goose_version, expect_recipe_sha256, expect_provider, expect_model, timeout_seconds, leftover_pids, leftover_detection, instructions_mechanism`
 const taskByIDSQL = taskColumnsSQL + ` FROM tasks WHERE id = ?`
 const taskByKeySQL = taskColumnsSQL + ` FROM tasks WHERE idempotency_key = ?`
 
@@ -510,7 +515,7 @@ func scanTaskRow(row rowScanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Recipe, &t.IdempotencyKey, &t.Status, &t.CreatedAt, &t.UpdatedAt, &started, &ended, &cancelled, &exit, &result, &failure, &t.MaxTurns, &parameters, &fileParameters, &pid, &pgid, &startTicks, &t.InboxPolicy,
 		&finalText, &finalTextTruncated, &outcome, &completeSeen, &totalTokens, &inputTokens, &outputTokens, &cacheReadTokens, &cacheWriteTokens, &costUSD,
 		&toolCallCount, &lastEventAt, &stalledMaxTurns, &stdoutTruncated, &bytesDropped,
-		&t.RecipeSHA256, &t.Provider, &t.Model, &t.GooseVersion, &t.ExpectRecipeSHA256, &t.ExpectProvider, &t.ExpectModel, &t.TimeoutSeconds, &leftoverPIDs, &t.LeftoverDetection)
+		&t.RecipeSHA256, &t.Provider, &t.Model, &t.GooseVersion, &t.ExpectRecipeSHA256, &t.ExpectProvider, &t.ExpectModel, &t.TimeoutSeconds, &leftoverPIDs, &t.LeftoverDetection, &t.InstructionsMechanism)
 	if err != nil {
 		return Task{}, err
 	}

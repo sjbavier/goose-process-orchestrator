@@ -96,13 +96,15 @@ type Task struct {
 	// launch. The Expect* fields are caller expectations persisted so a
 	// queued task is still checked at launch; they are admission/launch
 	// checks, not part of idempotency equivalence.
-	RecipeSHA256       string
-	Provider           string
-	Model              string
-	GooseVersion       string
-	ExpectRecipeSHA256 string
-	ExpectProvider     string
-	ExpectModel        string
+	RecipeSHA256 string
+	Provider     string
+	Model        string
+	GooseVersion string
+	// InstructionsMechanism: "" (unrecorded), "native", "none" or "prompt-prefix".
+	InstructionsMechanism string
+	ExpectRecipeSHA256    string
+	ExpectProvider        string
+	ExpectModel           string
 	// TimeoutSeconds is the per-task wall-clock bound; zero means none.
 	TimeoutSeconds int
 	// LeftoverPIDs is nil when no scan ran. A non-nil empty slice with

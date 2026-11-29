@@ -49,6 +49,7 @@ type effectiveRecorder interface {
 // goose version and the post-exit leftover scan.
 type leftoverRecorder interface {
 	RecordGooseVersion(ctx context.Context, id, version string) (tasks.Task, error)
+	RecordInstructionsMechanism(ctx context.Context, id, mechanism string) (tasks.Task, error)
 	RecordLeftovers(ctx context.Context, id string, pids []int, detection string) (tasks.Task, error)
 }
 
@@ -163,6 +164,12 @@ func (r *Runner) Run(ctx context.Context, task tasks.Task) {
 	if rec, ok := r.Store.(leftoverRecorder); ok && live != nil && live.GooseVersion != "" {
 		if _, err := rec.RecordGooseVersion(ctx, task.ID, live.GooseVersion); err != nil {
 			fmt.Fprintf(os.Stderr, "orchestrator: task %s: record goose version: %v\n", task.ID, err)
+		}
+	}
+
+	if rec, ok := r.Store.(leftoverRecorder); ok && live != nil && live.InstructionsMechanism != "" {
+		if _, err := rec.RecordInstructionsMechanism(ctx, task.ID, live.InstructionsMechanism); err != nil {
+			fmt.Fprintf(os.Stderr, "orchestrator: task %s: record instructions mechanism: %v\n", task.ID, err)
 		}
 	}
 

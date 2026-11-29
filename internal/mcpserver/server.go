@@ -129,6 +129,10 @@ type TaskOutput struct {
 	Model          string `json:"model,omitempty"`
 	// GooseVersion is the goose binary version captured at launch.
 	GooseVersion string `json:"goose_version,omitempty"`
+	// InstructionsMechanism is how the recipe's instructions reached the
+	// worker: "prompt-prefix" (folded into the prompt), "native" (provider
+	// honors them), "none" (recipe has none); absent if not recorded.
+	InstructionsMechanism string `json:"instructions_mechanism,omitempty"`
 	// LeftoverPIDs lists processes still alive in the task's process group
 	// after its leader exited. LeftoverDetection is "ok" (scan ran; an empty
 	// list means none), "unavailable" (platform/scan cannot tell; absence of
@@ -248,6 +252,7 @@ func outcomeOutput(r scheduler.OutcomeResult) TaskOutput {
 	out.StderrTail, out.StderrTailTruncated = r.StderrTail, r.StderrTailTruncated
 	out.RecipeSHA256, out.Provider, out.Model = t.RecipeSHA256, t.Provider, t.Model
 	out.TimeoutSeconds = t.TimeoutSeconds
+	out.InstructionsMechanism = t.InstructionsMechanism
 	out.GooseVersion, out.LeftoverPIDs, out.LeftoverDetection = t.GooseVersion, t.LeftoverPIDs, t.LeftoverDetection
 	return out
 }

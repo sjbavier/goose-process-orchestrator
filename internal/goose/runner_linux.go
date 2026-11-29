@@ -63,7 +63,7 @@ func (r Runner) Start(request Request, taskID string) (*supervisor.Process, arti
 		return nil, run, nil, err
 	}
 	parser := &logs.Incremental{StallMatcher: logs.DefaultStallMatcher}
-	live := &Live{parser: parser, stdout: out, RecipeSHA256: launch.RecipeSHA256, GooseVersion: VersionOf(launch.Binary)}
+	live := &Live{parser: parser, stdout: out, RecipeSHA256: launch.RecipeSHA256, InstructionsMechanism: launch.InstructionsMechanism, GooseVersion: VersionOf(launch.Binary)}
 	p, err := supervisor.Start(launch.Binary, launch.Args, launch.Dir, launch.Env, io.MultiWriter(out, parser), errout)
 	if err != nil {
 		out.Close()
@@ -84,8 +84,10 @@ type Live struct {
 	RecipeSHA256 string
 	// GooseVersion is the goose binary's reported version, or "" if unknown.
 	GooseVersion string
-	parser       *logs.Incremental
-	stdout       *artifacts.Capture
+	// InstructionsMechanism is how recipe instructions were delivered (see Launch).
+	InstructionsMechanism string
+	parser                *logs.Incremental
+	stdout                *artifacts.Capture
 }
 
 // Snapshot returns the live-parsed stdout state as of now.

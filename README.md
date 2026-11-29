@@ -26,6 +26,14 @@ go run ./cmd/orchestrator --demo
 
 Expected demo output includes `task_id=demo-task status=succeeded`.
 
+## Recipe instructions for ACP providers
+
+Goose 1.60.2 drops a recipe's `instructions` field (and `--system`) for `claude-acp` and `codex-acp`; only the prompt reaches the model. For providers listed in `--instructions-providers` (default `claude-acp,codex-acp`; `none` disables), GPO renders the recipe with `goose run --render-recipe` using the spawn parameters, then runs a derived copy (`recipe.rendered.yaml` in the run directory) whose prompt is the instructions followed by the original prompt. The original recipe file, its `expect_recipe_sha256`, and the allowlist are untouched. Other providers run the recipe as-is. The provider is read from the rendered `settings.goose_provider`, falling back to `GOOSE_PROVIDER`.
+
+`status` reports `instructions_mechanism`: `prompt-prefix` (folded), `native` (provider not listed), `none` (recipe has no instructions); absent when disabled or not recorded.
+
+Verify with a probe recipe whose only rule is in `instructions` ("begin every reply with ZEBRA-4417"): spawn it with `{provider, model}` and check the reply starts with the token and `instructions_mechanism` is `prompt-prefix`.
+
 ## Tooling policy
 
 Use the standard Go toolchain: `gofmt -w`, `go vet ./...`, `go test ./... -race`, and `go build ./...`. Third-party dependencies are limited to the official MCP Go SDK, the pure-Go `modernc.org/sqlite` driver, and a YAML parser (see [`go.mod`](go.mod)); adding any further dependency requires explicit approval.
