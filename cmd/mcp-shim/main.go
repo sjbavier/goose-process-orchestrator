@@ -41,6 +41,7 @@ func main() {
 	timeoutCeiling := flag.Int("timeout-ceiling-seconds", 0, "hard cap on a spawn's timeout_seconds input, forwarded to an auto-started orchestrator; 0 (the default) means no ceiling")
 	instructionsProviders := flag.String("instructions-providers", "claude-acp,codex-acp", "goose_provider values whose recipe instructions are folded into the worker prompt, forwarded to an auto-started orchestrator; \"none\" disables")
 	workdir := flag.String("workdir", "", "override the spawned goose run child's working directory, forwarded to an auto-started orchestrator; empty (the default) leaves it at the task's own isolated run directory")
+	instructionsFoldUnpinned := flag.Bool("instructions-fold-unpinned", false, "also fold recipe instructions when no provider resolves, forwarded to an auto-started orchestrator")
 	outputLimit := flag.Int64("output-limit", artifacts.DefaultOutputLimit, "maximum bytes of a spawned recipe's stdout captured to disk, forwarded to an auto-started orchestrator; must be positive")
 	flag.Parse()
 
@@ -65,22 +66,23 @@ func main() {
 	}
 
 	forwarded := orchestratorFlags{
-		dbPath:                 *dbPath,
-		recipeRoot:             *recipeRoot,
-		gooseBinary:            *gooseBinary,
-		runsDir:                *runsDir,
-		maxConcurrent:          *maxConcurrent,
-		maxTurns:               *maxTurns,
-		runsMaxAge:             *runsMaxAge,
-		runsMaxCount:           *runsMaxCount,
-		runsSweepInterval:      *runsSweepInterval,
-		mailboxExtensionBinary: *mailboxExtensionBinary,
-		mailboxSocket:          *mailboxSocket,
-		maxTurnsCeiling:        *maxTurnsCeiling,
-		timeoutCeilingSeconds:  *timeoutCeiling,
-		workdir:                *workdir,
-		instructionsProviders:  *instructionsProviders,
-		outputLimit:            *outputLimit,
+		dbPath:                   *dbPath,
+		recipeRoot:               *recipeRoot,
+		gooseBinary:              *gooseBinary,
+		runsDir:                  *runsDir,
+		maxConcurrent:            *maxConcurrent,
+		maxTurns:                 *maxTurns,
+		runsMaxAge:               *runsMaxAge,
+		runsMaxCount:             *runsMaxCount,
+		runsSweepInterval:        *runsSweepInterval,
+		mailboxExtensionBinary:   *mailboxExtensionBinary,
+		mailboxSocket:            *mailboxSocket,
+		maxTurnsCeiling:          *maxTurnsCeiling,
+		timeoutCeilingSeconds:    *timeoutCeiling,
+		workdir:                  *workdir,
+		instructionsProviders:    *instructionsProviders,
+		instructionsFoldUnpinned: *instructionsFoldUnpinned,
+		outputLimit:              *outputLimit,
 	}
 	if err := run(*socket, *orchestratorBinary, forwarded); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -101,6 +103,7 @@ type orchestratorFlags struct {
 	timeoutCeilingSeconds                    int
 	workdir                                  string
 	instructionsProviders                    string
+	instructionsFoldUnpinned                 bool
 	outputLimit                              int64
 }
 
@@ -184,6 +187,7 @@ func (f orchestratorFlags) args() []string {
 		"--timeout-ceiling-seconds", strconv.Itoa(f.timeoutCeilingSeconds),
 		"--workdir", f.workdir,
 		"--instructions-providers", f.instructionsProviders,
+		"--instructions-fold-unpinned=" + strconv.FormatBool(f.instructionsFoldUnpinned),
 		"--output-limit", strconv.FormatInt(f.outputLimit, 10),
 	}
 }

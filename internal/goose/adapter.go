@@ -47,6 +47,9 @@ type Config struct {
 	// recipe's instructions; for these Build folds them into the prompt.
 	// Empty disables the feature and keeps argv unchanged.
 	InstructionsProviders []string
+	// InstructionsFoldUnpinned also folds instructions when no provider
+	// resolves (no recipe goose_provider and no GOOSE_PROVIDER). Default false.
+	InstructionsFoldUnpinned bool
 }
 type Request struct {
 	Recipe         string
@@ -134,7 +137,7 @@ func (c Config) Build(r Request) (Launch, error) {
 		childDir = workdir
 	}
 	runRecipe, passParams, mechanism := recipe, true, ""
-	if len(c.InstructionsProviders) > 0 {
+	if len(c.InstructionsProviders) > 0 || c.InstructionsFoldUnpinned {
 		if runRecipe, passParams, mechanism, err = c.foldInstructions(recipe, runDir, childDir, r.Parameters); err != nil {
 			return Launch{}, err
 		}

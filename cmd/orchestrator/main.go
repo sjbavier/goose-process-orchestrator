@@ -49,6 +49,7 @@ func main() {
 	mailboxSocket := flag.String("mailbox-socket", "mailbox.sock", "local Unix domain socket path the mailbox server listens on; only used when --mailbox-extension-binary is set")
 	instructionsProviders := flag.String("instructions-providers", strings.Join(goose.DefaultInstructionsProviders, ","), "comma-separated goose_provider values whose recipe instructions GPO folds into the worker prompt because the provider drops them; \"none\" disables")
 	workdir := flag.String("workdir", "", "override the spawned goose run child's working directory; empty (the default) uses the task's own isolated run directory under --runs-dir, unchanged from today")
+	instructionsFoldUnpinned := flag.Bool("instructions-fold-unpinned", false, "also fold recipe instructions into the worker prompt when no provider resolves (no recipe settings.goose_provider and no GOOSE_PROVIDER); a resolved provider is still matched against --instructions-providers")
 	outputLimit := flag.Int64("output-limit", artifacts.DefaultOutputLimit, "maximum bytes of a spawned recipe's stdout captured to its run directory's stdout.raw; must be positive (there is no unlimited setting). The live outcome summary is parsed from the full stream regardless of this cap")
 	flag.Parse()
 	if *mcpStdio && *listen != "" {
@@ -110,22 +111,23 @@ func main() {
 		}
 	}
 	config := serverConfig{
-		daemonStartedAt:        time.Now().UTC(),
-		dbPath:                 *dbPath,
-		recipeRoot:             *recipeRoot,
-		gooseBinary:            *gooseBinary,
-		runsDir:                *runsDir,
-		maxConcurrent:          *maxConcurrent,
-		maxTurns:               *maxTurns,
-		maxTurnsCeiling:        *maxTurnsCeiling,
-		timeoutCeilingSeconds:  *timeoutCeiling,
-		retention:              retention.Policy{MaxAge: *runsMaxAge, MaxCount: *runsMaxCount},
-		sweepInterval:          *runsSweepInterval,
-		mailboxExtensionBinary: *mailboxExtensionBinary,
-		mailboxSocket:          *mailboxSocket,
-		workdir:                *workdir,
-		instructionsProviders:  parseProviders(*instructionsProviders),
-		outputLimit:            *outputLimit,
+		daemonStartedAt:          time.Now().UTC(),
+		dbPath:                   *dbPath,
+		recipeRoot:               *recipeRoot,
+		gooseBinary:              *gooseBinary,
+		runsDir:                  *runsDir,
+		maxConcurrent:            *maxConcurrent,
+		maxTurns:                 *maxTurns,
+		maxTurnsCeiling:          *maxTurnsCeiling,
+		timeoutCeilingSeconds:    *timeoutCeiling,
+		retention:                retention.Policy{MaxAge: *runsMaxAge, MaxCount: *runsMaxCount},
+		sweepInterval:            *runsSweepInterval,
+		mailboxExtensionBinary:   *mailboxExtensionBinary,
+		mailboxSocket:            *mailboxSocket,
+		workdir:                  *workdir,
+		instructionsProviders:    parseProviders(*instructionsProviders),
+		instructionsFoldUnpinned: *instructionsFoldUnpinned,
+		outputLimit:              *outputLimit,
 	}
 	// The interval only matters once a limit is configured; requiring it to be
 	// positive unconditionally would reject an invocation that never sweeps.
@@ -188,6 +190,7 @@ type serverConfig struct {
 	dbPath, recipeRoot, gooseBinary, runsDir string
 	maxConcurrent, maxTurns, maxTurnsCeiling int
 	instructionsProviders                    []string
+	instructionsFoldUnpinned                 bool
 	timeoutCeilingSeconds                    int
 	// retention is the run-directory retention policy. Its zero value keeps
 	// every run directory forever, which is the default and the behavior
@@ -258,7 +261,7 @@ func newServer(config serverConfig) (server *mcp.Server, startRetention func(con
 		return nil, nil, nil, nil, fmt.Errorf("initialize local task storage: %w", err)
 	}
 	store := tasks.NewStore(db)
-	launcherConfig := goose.Config{Binary: config.gooseBinary, RecipeRoot: config.recipeRoot, MaxTurns: config.maxTurns, MaxTurnsCeiling: config.maxTurnsCeiling, Workdir: config.workdir, InstructionsProviders: config.instructionsProviders}
+	launcherConfig := goose.Config{Binary: config.gooseBinary, RecipeRoot: config.recipeRoot, MaxTurns: config.maxTurns, MaxTurnsCeiling: config.maxTurnsCeiling, Workdir: config.workdir, InstructionsProviders: config.instructionsProviders, InstructionsFoldUnpinned: config.instructionsFoldUnpinned}
 	// startMailbox stays a no-op unless the mailbox feature is enabled below,
 	// so every existing caller/config keeps today's exact behavior.
 	startMailbox = func(context.Context) {}

@@ -26,7 +26,18 @@ func fakeRenderGoose(t *testing.T, rendered string) string {
 
 func buildWithRender(t *testing.T, provider, instructions string, providers []string) (Launch, string) {
 	t.Helper()
-	rendered := "title: t\nprompt: do the thing\nsettings:\n  goose_provider: " + provider + "\n"
+	return buildWithRenderFold(t, provider, instructions, providers, false)
+}
+
+// buildWithRenderFold is buildWithRender with the fold-unpinned opt-in. An empty
+// provider leaves the recipe unpinned; GOOSE_PROVIDER is cleared so it stays so.
+func buildWithRenderFold(t *testing.T, provider, instructions string, providers []string, foldUnpinned bool) (Launch, string) {
+	t.Helper()
+	t.Setenv("GOOSE_PROVIDER", "")
+	rendered := "title: t\nprompt: do the thing\n"
+	if provider != "" {
+		rendered += "settings:\n  goose_provider: " + provider + "\n"
+	}
 	if instructions != "" {
 		rendered += "instructions: " + instructions + "\n"
 	}
@@ -36,7 +47,7 @@ func buildWithRender(t *testing.T, provider, instructions string, providers []st
 		t.Fatal(err)
 	}
 	run := t.TempDir()
-	l, err := Config{Binary: fakeRenderGoose(t, rendered), RecipeRoot: root, MaxTurns: 3, InstructionsProviders: providers}.Build(Request{Recipe: recipe, RunDir: run, Parameters: map[string]string{"p": "v"}})
+	l, err := Config{Binary: fakeRenderGoose(t, rendered), RecipeRoot: root, MaxTurns: 3, InstructionsProviders: providers, InstructionsFoldUnpinned: foldUnpinned}.Build(Request{Recipe: recipe, RunDir: run, Parameters: map[string]string{"p": "v"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,5 +90,52 @@ func TestInstructionsNoneAndDisabled(t *testing.T) {
 	}
 	if l, _ := buildWithRender(t, "claude-acp", "ZEBRA-RULE", nil); l.InstructionsMechanism != "" {
 		t.Fatalf("disabled mechanism = %q", l.InstructionsMechanism)
+	}
+}
+
+func TestInstructionsFoldUnpinned(t *testing.T) {
+	if (Config{}).InstructionsFoldUnpinned {
+		t.Fatal("fold-unpinned must default to false")
+	}
+	// flag off + unpinned -> native, no derived recipe
+	l, run := buildWithRenderFold(t, "", "ZEBRA-RULE", DefaultInstructionsProviders, false)
+	if l.InstructionsMechanism != InstructionsNative {
+		t.Fatalf("off: mechanism = %q", l.InstructionsMechanism)
+	}
+	if _, err := os.Stat(filepath.Join(run, derivedRecipeName)); err == nil {
+		t.Fatal("off: derived recipe written")
+	}
+	// flag on + unpinned + instructions -> folded
+	l, run = buildWithRenderFold(t, "", "ZEBRA-RULE", DefaultInstructionsProviders, true)
+	if l.InstructionsMechanism != InstructionsPromptPrefix {
+		t.Fatalf("on: mechanism = %q", l.InstructionsMechanism)
+	}
+	derived := filepath.Join(run, derivedRecipeName)
+	data, err := os.ReadFile(derived)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	if l.Args[2] != derived || strings.Contains(strings.Join(l.Args, " "), "--params") ||
+		!strings.Contains(got, "ZEBRA-RULE") || !strings.Contains(got, "do the thing") ||
+		strings.Contains(got, "\ninstructions:") || strings.Contains(got, "parameters:") ||
+		strings.Index(got, "ZEBRA-RULE") > strings.Index(got, "do the thing") {
+		t.Fatalf("on: derived recipe wrong (args %v):\n%s", l.Args, got)
+	}
+	// flag on + unpinned + no instructions -> none
+	if l, _ := buildWithRenderFold(t, "", "", DefaultInstructionsProviders, true); l.InstructionsMechanism != InstructionsNone {
+		t.Fatalf("no instructions: mechanism = %q", l.InstructionsMechanism)
+	}
+	// flag on + pinned non-listed provider -> native
+	if l, _ := buildWithRenderFold(t, "openai", "ZEBRA-RULE", DefaultInstructionsProviders, true); l.InstructionsMechanism != InstructionsNative {
+		t.Fatalf("pinned non-listed: mechanism = %q", l.InstructionsMechanism)
+	}
+	// flag on + listed provider -> folded
+	if l, _ := buildWithRenderFold(t, "claude-acp", "ZEBRA-RULE", DefaultInstructionsProviders, true); l.InstructionsMechanism != InstructionsPromptPrefix {
+		t.Fatalf("listed: mechanism = %q", l.InstructionsMechanism)
+	}
+	// flag on with --instructions-providers none still folds unpinned only
+	if l, _ := buildWithRenderFold(t, "", "ZEBRA-RULE", nil, true); l.InstructionsMechanism != InstructionsPromptPrefix {
+		t.Fatalf("providers none: mechanism = %q", l.InstructionsMechanism)
 	}
 }

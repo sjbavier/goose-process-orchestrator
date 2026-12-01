@@ -58,7 +58,9 @@ func (c Config) foldInstructions(recipe, runDir, childDir string, params map[str
 			provider = p
 		}
 	}
-	if !contains(c.InstructionsProviders, provider) {
+	// An unresolved provider is folded only on explicit opt-in; a resolved one
+	// is always matched against the list.
+	if !(provider == "" && c.InstructionsFoldUnpinned) && !contains(c.InstructionsProviders, provider) {
 		return recipe, true, InstructionsNative, nil
 	}
 	prompt, _ := doc["prompt"].(string)

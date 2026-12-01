@@ -142,6 +142,9 @@ Goose drops a recipe's `instructions` for `claude-acp` and `codex-acp`; so does
   disables). `mcp-shim` forwards it to an orchestrator it auto-starts.
 - The original recipe file, its hash, and the allowlist are untouched.
 - Provider comes from the rendered `settings.goose_provider`, else `GOOSE_PROVIDER`.
+- `--instructions-fold-unpinned` (default off): when no provider resolves, fold
+  recipes that have instructions anyway (`prompt-prefix`). A resolved provider is
+  still matched against the list. Use only if workers always run claude-acp/codex-acp.
 - Check it without a model call: `status.instructions_mechanism`
   (`prompt-prefix` | `native` | `none`; absent if disabled/unrecorded).
 - Probe: a recipe whose only rule is in `instructions` ("begin every reply with
