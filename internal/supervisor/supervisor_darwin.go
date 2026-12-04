@@ -30,6 +30,12 @@ type Process struct {
 	result Result
 }
 
+// Identity is unsupported on Darwin (see startTicks): the error tells callers
+// to leave the process identity unrecorded.
+func (p *Process) Identity() (pid, pgid int, startTicks int64, err error) {
+	return p.cmd.Process.Pid, p.cmd.Process.Pid, 0, errors.New("process identity unsupported on Darwin")
+}
+
 // Start launches binary without a shell in a distinct process group owned by
 // the task. env holds extra "KEY=VALUE" entries added on top of this
 // process's own inherited environment; nil/empty leaves the child's

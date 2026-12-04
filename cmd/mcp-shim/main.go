@@ -43,6 +43,7 @@ func main() {
 	workdir := flag.String("workdir", "", "override the spawned goose run child's working directory, forwarded to an auto-started orchestrator; empty (the default) leaves it at the task's own isolated run directory")
 	instructionsFoldUnpinned := flag.Bool("instructions-fold-unpinned", false, "also fold recipe instructions when no provider resolves, forwarded to an auto-started orchestrator")
 	outputLimit := flag.Int64("output-limit", artifacts.DefaultOutputLimit, "maximum bytes of a spawned recipe's stdout captured to disk, forwarded to an auto-started orchestrator; must be positive")
+	requireFlagsMatch := flag.Bool("require-flags-match", false, "exit non-zero when this shim's flags differ from the already-running orchestrator's (or cannot be compared), instead of only warning on stderr")
 	flag.Parse()
 
 	if *socket == "" {
@@ -84,7 +85,7 @@ func main() {
 		instructionsFoldUnpinned: *instructionsFoldUnpinned,
 		outputLimit:              *outputLimit,
 	}
-	if err := run(*socket, *orchestratorBinary, forwarded); err != nil {
+	if err := run(*socket, *orchestratorBinary, forwarded, *requireFlagsMatch); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -92,7 +93,8 @@ func main() {
 
 // orchestratorFlags is everything this shim forwards to an orchestrator it
 // auto-starts. It has no effect when the shim merely dials an orchestrator
-// that is already running: that process's own values apply.
+// that is already running: that process's own values apply, and run reports
+// every flag that differs (see flagcheck.go).
 type orchestratorFlags struct {
 	dbPath, recipeRoot, gooseBinary, runsDir string
 	maxConcurrent, maxTurns                  int
@@ -107,7 +109,7 @@ type orchestratorFlags struct {
 	outputLimit                              int64
 }
 
-func run(socket, orchestratorBinary string, forwarded orchestratorFlags) error {
+func run(socket, orchestratorBinary string, forwarded orchestratorFlags, strict bool) error {
 	conn, err := dial(socket)
 	if err != nil {
 		if _, err := autoStart(orchestratorBinary, socket, forwarded); err != nil {
@@ -119,6 +121,20 @@ func run(socket, orchestratorBinary string, forwarded orchestratorFlags) error {
 		}
 	}
 	defer conn.Close()
+
+	// The check uses its own connection so the relayed session is untouched.
+	if cc, err := dial(socket); err != nil {
+		fmt.Fprintf(os.Stderr, "mcp-shim: warning: could not open a connection to compare flags: %v\n", err)
+		if strict {
+			return fmt.Errorf("--require-flags-match: cannot verify the running daemon's flags: %w", err)
+		}
+	} else {
+		err := reportFlagCheck(cc, forwarded, strict, os.Stderr)
+		cc.Close()
+		if err != nil {
+			return err
+		}
+	}
 
 	relay(conn)
 	return nil

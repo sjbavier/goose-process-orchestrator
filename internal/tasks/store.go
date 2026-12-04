@@ -21,7 +21,12 @@ var ErrIdempotencyConflict = errors.New("idempotency key belongs to a different 
 // SQLITE_BUSY immediately. It does not migrate or wrap the result in a
 // Store; callers still do that themselves.
 func OpenDB(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", path+"?_busy_timeout=5000")
+	// _txlock=immediate takes the write lock at BEGIN, where _busy_timeout
+	// applies. A deferred transaction that reads and then writes fails
+	// instantly with SQLITE_BUSY when it cannot upgrade (the busy handler is
+	// skipped to avoid deadlock), which under concurrent starts exhausted
+	// withBusyRetry and left tasks stuck in queued/starting.
+	return sql.Open("sqlite", path+"?_busy_timeout=5000&_txlock=immediate")
 }
 
 // Store persists task state through a caller-supplied SQL driver. Opening a

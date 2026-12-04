@@ -57,13 +57,13 @@ type SpawnInput struct {
 type ServerInfoInput struct{}
 type ServerInfoOutput struct {
 	RecipeRoot            string `json:"recipe_root"`
-	Workdir               string `json:"workdir,omitempty"`
+	Workdir               string `json:"workdir"`
 	RunsDir               string `json:"runs_dir"`
 	GooseBinary           string `json:"goose_binary"`
 	GooseVersion          string `json:"goose_version,omitempty"`
 	MaxTurns              int    `json:"max_turns"`
 	MaxTurnsCeiling       int    `json:"max_turns_ceiling"`
-	TimeoutCeilingSeconds int    `json:"timeout_ceiling_seconds,omitempty"`
+	TimeoutCeilingSeconds int    `json:"timeout_ceiling_seconds"`
 	MaxConcurrent         int    `json:"max_concurrent"`
 	Queued                int    `json:"queued"`
 	Running               int    `json:"running"`
@@ -74,6 +74,14 @@ type ServerInfoOutput struct {
 	GPOVersion            string `json:"gpo_version,omitempty"`
 	GPOCommit             string `json:"gpo_commit,omitempty"`
 	DaemonStartedAt       string `json:"daemon_started_at"`
+	// Effective start-up flags not reported above. Together with the fields
+	// above they let mcp-shim compare its own flags with this daemon's.
+	DBPath                   string   `json:"db_path"`
+	RunsSweepInterval        string   `json:"runs_sweep_interval"`
+	MailboxExtensionBinary   string   `json:"mailbox_extension_binary"`
+	MailboxSocket            string   `json:"mailbox_socket"`
+	InstructionsProviders    []string `json:"instructions_providers"`
+	InstructionsFoldUnpinned bool     `json:"instructions_fold_unpinned"`
 }
 
 type IDInput struct {
@@ -254,6 +262,11 @@ func outcomeOutput(r scheduler.OutcomeResult) TaskOutput {
 	out.TimeoutSeconds = t.TimeoutSeconds
 	out.InstructionsMechanism = t.InstructionsMechanism
 	out.GooseVersion, out.LeftoverPIDs, out.LeftoverDetection = t.GooseVersion, t.LeftoverPIDs, t.LeftoverDetection
+	// A clean scan is only meaningful for a process whose identity was
+	// recorded; without one "ok" would claim a check nothing can vouch for.
+	if t.LeftoverDetection == tasks.LeftoverDetectionOK && (t.PID == nil || t.PGID == nil || t.ProcessStartTicks == nil) {
+		out.LeftoverPIDs, out.LeftoverDetection = nil, tasks.LeftoverDetectionUnavailable
+	}
 	return out
 }
 func listItem(t tasks.Task) TaskListItem {
@@ -309,7 +322,7 @@ func New(service Service) (*mcp.Server, error) {
 		if e != nil {
 			return nil, ServerInfoOutput{}, fmt.Errorf("server_info: %w", e)
 		}
-		return nil, ServerInfoOutput{RecipeRoot: info.RecipeRoot, Workdir: info.Workdir, RunsDir: info.RunsDir, GooseBinary: info.GooseBinary, GooseVersion: info.GooseVersion, MaxTurns: info.MaxTurns, MaxTurnsCeiling: info.MaxTurnsCeiling, TimeoutCeilingSeconds: info.TimeoutCeilingSeconds, MaxConcurrent: info.MaxConcurrent, Queued: info.Queued, Running: info.Running, MailboxEnabled: info.MailboxEnabled, OutputLimit: info.OutputLimit, RunsMaxAge: info.RunsMaxAge.String(), RunsMaxCount: info.RunsMaxCount, GPOVersion: info.GPOVersion, GPOCommit: info.GPOCommit, DaemonStartedAt: info.DaemonStartedAt.Format(time.RFC3339)}, nil
+		return nil, ServerInfoOutput{RecipeRoot: info.RecipeRoot, Workdir: info.Workdir, RunsDir: info.RunsDir, GooseBinary: info.GooseBinary, GooseVersion: info.GooseVersion, MaxTurns: info.MaxTurns, MaxTurnsCeiling: info.MaxTurnsCeiling, TimeoutCeilingSeconds: info.TimeoutCeilingSeconds, MaxConcurrent: info.MaxConcurrent, Queued: info.Queued, Running: info.Running, MailboxEnabled: info.MailboxEnabled, OutputLimit: info.OutputLimit, RunsMaxAge: info.RunsMaxAge.String(), RunsMaxCount: info.RunsMaxCount, GPOVersion: info.GPOVersion, GPOCommit: info.GPOCommit, DaemonStartedAt: info.DaemonStartedAt.Format(time.RFC3339), DBPath: info.DBPath, RunsSweepInterval: info.RunsSweepInterval.String(), MailboxExtensionBinary: info.MailboxExtensionBinary, MailboxSocket: info.MailboxSocket, InstructionsProviders: append([]string{}, info.InstructionsProviders...), InstructionsFoldUnpinned: info.InstructionsFoldUnpinned}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "spawn", Description: "Queue an approved recipe. Optional max_turns overrides the server's default turn limit. Optional timeout_seconds bounds wall-clock time from process start (status timed_out on expiry). Optional parameters supplies declared strings. Optional file_parameters supplies bounded UTF-8 content that is persisted unencrypted and materialized as private run files; never pass secrets. Optional inbox_policy selects \"controller_only\" (default) or \"open\"."}, func(ctx context.Context, _ *mcp.CallToolRequest, in SpawnInput) (*mcp.CallToolResult, TaskOutput, error) {
 		// A client transport/request lifecycle is not task ownership. Detach only

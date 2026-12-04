@@ -115,3 +115,17 @@ func TestProgressOutputLastEventAtRendersUTC(t *testing.T) {
 		t.Fatalf("LastEventAt = %q, want trailing Z", out.LastEventAt)
 	}
 }
+
+func TestLeftoverDetectionOKRequiresRecordedProcessIdentity(t *testing.T) {
+	pid, pgid, ticks := 10, 10, int64(99)
+	base := tasks.Task{ID: "t", Status: tasks.Succeeded, LeftoverDetection: tasks.LeftoverDetectionOK, LeftoverPIDs: []int{}}
+
+	noIdentity := outcomeOutput(scheduler.OutcomeResult{Task: base})
+	if noIdentity.LeftoverDetection != tasks.LeftoverDetectionUnavailable {
+		t.Fatalf("no identity: leftover_detection = %q, want unavailable", noIdentity.LeftoverDetection)
+	}
+	base.PID, base.PGID, base.ProcessStartTicks = &pid, &pgid, &ticks
+	if got := outcomeOutput(scheduler.OutcomeResult{Task: base}).LeftoverDetection; got != tasks.LeftoverDetectionOK {
+		t.Fatalf("with identity: leftover_detection = %q, want ok", got)
+	}
+}

@@ -83,6 +83,9 @@ security boundary.
 
 After any daemon restart, check `server_info.goose_binary`: an auto-starting MCP
 shim reuses its baked-in flags, so the wrapper may not be the binary in use.
+`mcp-shim` now compares its own flags with the running daemon's `server_info`
+on every start and warns on stderr (see "mcp-shim flag comparison" below);
+`--require-flags-match` turns a mismatch into a non-zero exit.
 
 Details live in the projects repository (https://github.com/sjbavier/projects):
 `.goose/scripts/goose-sandboxed`, `.goose/scripts/goose-sandboxed-selftest`, and
@@ -223,7 +226,13 @@ literally and can be combined with the existing status filter.
 Goose binary and its startup-cached `--version` output, turn/concurrency
 limits, current queued/running counts, mailbox and output-limit settings,
 retention policy, daemon start time, and GPO build version/commit when the Go
-build metadata provides them. A failed Goose version probe leaves only
+build metadata provides them. It also reports every remaining effective
+start-up flag: `db_path`, `runs_sweep_interval`, `mailbox_extension_binary`,
+`mailbox_socket`, `instructions_providers` (a list; empty when disabled),
+`instructions_fold_unpinned`, and always-present `workdir` and
+`timeout_ceiling_seconds` (empty/`0` when unset), alongside `goose_binary`,
+`max_turns`, `max_turns_ceiling`, `max_concurrent`, `output_limit` and the
+retention fields. A failed Goose version probe leaves only
 `goose_version` empty; it does not prevent server startup.
 
 `--sub-recipe` remains unsupported.
@@ -256,7 +265,8 @@ Omitting every expectation leaves behavior unchanged. `status`, `wait`, and
 
 **Leftover processes.** After a task exits, GPO scans its process group
 (Linux, via `/proc`) and reports survivors in `leftover_pids`
-(`leftover_detection: ok`). Cancel also terminates recorded survivors, signalling
+(`leftover_detection: ok`; reported `unavailable` for a task with no recorded
+process identity, since a clean scan cannot be vouched for). Cancel also terminates recorded survivors, signalling
 a pid only after re-verifying its identity (pid, process group, start time), so
 recycled or unrelated pids are never touched. On macOS and other platforms
 detection is `unavailable`; re-adopted processes and pre-migration rows report
@@ -489,6 +499,18 @@ go build -o orchestrator ./cmd/orchestrator
 `--max-concurrent`/`--max-turns`/`--runs-max-age`/`--runs-max-count`/`--runs-sweep-interval` here are only forwarded to the orchestrator the shim auto-starts; they have no effect when the shim just dials an already-running orchestrator (that orchestrator's own values, from whichever invocation actually started it, apply).
 
 The shim also forwards `--mailbox-extension-binary`, `--mailbox-socket`, `--max-turns-ceiling`, `--workdir`, `--instructions-providers`, `--instructions-fold-unpinned` (default `false`), and `--output-limit` to any orchestrator it auto-starts, unconditionally, with defaults (`""`, `"mailbox.sock"`, `200`, `""`, `8388608`) matching `cmd/orchestrator`'s own — so an orchestrator the shim auto-starts behaves the same as one started directly with no flags. Pass the shim its own `--mailbox-extension-binary`/`--mailbox-socket`/`--max-turns-ceiling`/`--workdir`/`--output-limit` flags to change what it forwards. The shim rejects a non-positive `--output-limit` itself rather than forwarding it, so the failure reads as the actual reason instead of a dial timeout against an orchestrator that exited immediately.
+
+**mcp-shim flag comparison.** After connecting, the shim opens a short extra
+connection, reads the daemon's `server_info`, and compares every forwarded flag
+(db, recipe root, goose binary, runs dir, concurrency/turn/timeout ceilings,
+retention, workdir, output limit, instructions providers/fold-unpinned,
+mailbox). Each difference is written to stderr as
+`--goose-binary: shim has "goose", running daemon has "goose-sandboxed"`; the
+running daemon's values keep applying. Path flags compare as absolute paths;
+flags an older daemon does not report are listed as "not compared". Pass
+`--require-flags-match` (default off) to exit non-zero instead of only warning
+on a mismatch, or when the comparison itself cannot be made. Matching flags
+print nothing.
 
 The client's actual stdio child is `mcp-shim`, not `orchestrator`. The first
 client to connect through the shim causes an orchestrator to auto-start; every

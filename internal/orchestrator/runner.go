@@ -122,15 +122,39 @@ type Runner struct {
 
 	mu        sync.Mutex
 	processes map[string]handle
+	// driving holds every task id a Run call is currently responsible for,
+	// from entry until it returns — including the window before the process
+	// is registered. The orphan sweeper treats these as live.
+	driving map[string]struct{}
+}
+
+// identityRecorder is optionally implemented by the Store (tasks.Store does)
+// to persist the OS process identity used for restart reconciliation.
+type identityRecorder interface {
+	RecordProcessIdentity(ctx context.Context, id string, pid, pgid int, startTicks int64) (tasks.Task, error)
+}
+
+// identified is implemented by handles that know their OS process identity
+// (*supervisor.Process).
+type identified interface {
+	Identity() (pid, pgid int, startTicks int64, err error)
 }
 
 func New(launcher Launcher, store Store) *Runner {
-	return &Runner{Launcher: launcher, Store: store, processes: make(map[string]handle)}
+	return &Runner{Launcher: launcher, Store: store, processes: make(map[string]handle), driving: make(map[string]struct{})}
 }
 
 // Run drives one claimed task to a terminal state. It is the scheduler.Runner
 // seam; the caller (scheduler.worker) does not inspect its return.
 func (r *Runner) Run(ctx context.Context, task tasks.Task) {
+	r.setDriving(task.ID, true)
+	defer r.setDriving(task.ID, false)
+	// Cancellation requested before any process exists is honored here:
+	// nothing was started, so nothing needs signalling.
+	if cur, err := r.Store.Get(ctx, task.ID); err == nil && cur.CancelRequestedAt != nil {
+		r.report(ctx, task.ID, tasks.Cancelled, "", nil)
+		return
+	}
 	request := goose.Request{Recipe: task.Recipe, MaxTurns: task.MaxTurns, Parameters: task.Parameters, FileParameters: task.FileParameters, ExpectRecipeSHA256: task.ExpectRecipeSHA256}
 	if r.Tokens != nil {
 		token, err := r.Tokens.Mint(task.ID)
@@ -147,11 +171,22 @@ func (r *Runner) Run(ctx context.Context, task tasks.Task) {
 		return
 	}
 
-	// A store-level race on this transition should not abandon an
-	// already-started process; await its real exit regardless. Store.Transition
-	// already retries SQLite busy/locked outcomes; a remaining error here is
-	// unexpected and worth surfacing, not silently losing.
-	if _, err := r.Store.Transition(ctx, task.ID, tasks.Running, "", nil); err != nil {
+	// Identity is persisted before the Running transition so a restart can
+	// re-adopt the child; failure to record it is logged, never fatal.
+	if rec, ok := r.Store.(identityRecorder); ok {
+		if h, ok := any(p).(identified); ok {
+			if pid, pgid, ticks, ierr := h.Identity(); ierr != nil {
+				fmt.Fprintf(os.Stderr, "orchestrator: task %s: process identity unavailable: %v\n", task.ID, ierr)
+			} else if _, rerr := retryStore(ctx, func() error { _, e := rec.RecordProcessIdentity(ctx, task.ID, pid, pgid, ticks); return e }); rerr != nil {
+				fmt.Fprintf(os.Stderr, "orchestrator: task %s: record process identity: %v\n", task.ID, rerr)
+			}
+		}
+	}
+
+	// A failed Running write must not be swallowed: from Starting the
+	// terminal transition is illegal, so the task would never end. Retry
+	// here; report() additionally bridges Starting -> Running -> terminal.
+	if _, err := retryStore(ctx, func() error { _, e := r.Store.Transition(ctx, task.ID, tasks.Running, "", nil); return e }); err != nil {
 		fmt.Fprintf(os.Stderr, "orchestrator: task %s: record running status: %v\n", task.ID, err)
 	}
 
@@ -385,9 +420,56 @@ func outcomeSummaryFromLive(live *goose.Live, failedExit bool) tasks.OutcomeSumm
 }
 
 func (r *Runner) report(ctx context.Context, id string, status tasks.Status, resultText string, exitCode *int) {
-	if _, err := r.Store.Transition(ctx, id, status, resultText, exitCode); err != nil {
+	_, err := retryStore(ctx, func() error { _, e := r.Store.Transition(ctx, id, status, resultText, exitCode); return e })
+	if err != nil && (status == tasks.Succeeded || status == tasks.TimedOut) {
+		// Still Starting because the earlier Running write was lost: bridge
+		// through Running so the real outcome is never stranded.
+		if cur, gerr := r.Store.Get(ctx, id); gerr == nil && cur.Status == tasks.Starting {
+			if _, err = r.Store.Transition(ctx, id, tasks.Running, "", nil); err == nil {
+				_, err = r.Store.Transition(ctx, id, status, resultText, exitCode)
+			}
+		}
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "orchestrator: task %s: record %s status: %v\n", id, status, err)
 	}
+}
+
+// retryStore runs fn up to three times with a short backoff, for store
+// errors that survive Store's own busy retry. Invalid-transition errors are
+// retried too, which is harmless: they fail identically and fast.
+func retryStore(ctx context.Context, fn func() error) (struct{}, error) {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if err = fn(); err == nil {
+			return struct{}{}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return struct{}{}, err
+		case <-time.After(time.Duration(attempt+1) * 50 * time.Millisecond):
+		}
+	}
+	return struct{}{}, err
+}
+
+func (r *Runner) setDriving(id string, on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if on {
+		r.driving[id] = struct{}{}
+	} else {
+		delete(r.driving, id)
+	}
+}
+
+// active reports whether a Run call or a registered process currently owns id.
+func (r *Runner) active(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, d := r.driving[id]
+	_, p := r.processes[id]
+	return d || p
 }
 
 func (r *Runner) register(id string, p handle) {
