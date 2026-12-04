@@ -153,6 +153,16 @@ Goose drops a recipe's `instructions` for `claude-acp` and `codex-acp`; so does
   the derived copy; remove a provider from the list if Goose later honors
   `instructions` for it, to avoid double-applying.
 
+### Shim flags vs a running daemon
+
+A shim's flags only configure a daemon it auto-starts. If one is already
+listening, `mcp-shim` compares its own flags with the daemon's `server_info`
+(`goose_binary`, `instructions_providers`, `instructions_fold_unpinned`,
+`workdir`, `max_turns_ceiling`, `timeout_ceiling_seconds`, `db_path`, ...) and
+prints one stderr line per differing flag; the daemon's values still apply.
+`--require-flags-match` makes the shim exit non-zero instead. `server_info`
+now reports every effective start-up flag, so you can also check by hand.
+
 ## 6. Dispatch guarantees at a glance
 
 ```text
@@ -164,7 +174,14 @@ Goose drops a recipe's `instructions` for `claude-acp` and `codex-acp`; so does
 
 `status`/`wait`/`result` report `recipe_sha256`, `provider`, `model`,
 `goose_version`, `timeout_seconds`, `leftover_pids`, `leftover_detection`,
-`instructions_mechanism`.
+`instructions_mechanism`. `leftover_detection` is `unavailable` for a task
+with no recorded process identity.
+
+Tasks never stay in `starting`/`running` with no process: the daemon records
+each worker's process identity before `running`, and a sweeper ends a task with
+no live process after ~30 s (`succeeded` if stdout holds a `complete` event,
+else `failed` / `process_failed`). `cancel` on such a task ends it `cancelled`
+within a few seconds.
 
 ## 7. Optional features
 

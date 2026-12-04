@@ -31,6 +31,21 @@ type Process struct {
 	// done closes. scanOK is false when /proc could not be scanned.
 	leftovers []procEntry
 	scanOK    bool
+
+	// ticks is the leader's kernel start time, captured right after
+	// cmd.Start and before the waiter goroutine can reap it, so the identity
+	// is still readable for a process that exits immediately.
+	ticks    int64
+	ticksErr error
+}
+
+// Identity returns the leader's pid, process-group id (equal to pid: the
+// child is started with Setpgid) and kernel start time, the triple
+// VerifiedIdentity checks. err is non-nil when the start time could not be
+// read; callers must then treat the identity as unrecorded.
+func (p *Process) Identity() (pid, pgid int, startTicks int64, err error) {
+	pid = p.cmd.Process.Pid
+	return pid, pid, p.ticks, p.ticksErr
 }
 
 // Start launches binary with args in dir, capturing stdout/stderr. env holds
@@ -48,6 +63,7 @@ func Start(binary string, args []string, dir string, env []string, stdout, stder
 		return nil, err
 	}
 	p := &Process{cmd: cmd, done: make(chan struct{})}
+	p.ticks, p.ticksErr = startTicks(cmd.Process.Pid)
 	go func() {
 		res := exitResult(cmd.Wait())
 		// The group id stays reserved by the kernel while any member lives,

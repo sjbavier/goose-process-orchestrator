@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/local/goose-process-orchestrator/internal/artifacts"
+	"github.com/local/goose-process-orchestrator/internal/logs"
 	"github.com/local/goose-process-orchestrator/internal/supervisor"
 	"github.com/local/goose-process-orchestrator/internal/tasks"
 )
@@ -117,4 +119,119 @@ func processExists(pid int) bool {
 		return false
 	}
 	return proc.Signal(syscall.Signal(0)) == nil
+}
+
+// Defaults for the orphan sweeper. orphanGrace is how long a Starting/Running
+// row may have no live process before it is force-ended; cancelGrace is the
+// shorter wait once cancellation was explicitly requested.
+const (
+	orphanGrace   = 30 * time.Second
+	cancelGrace   = 2 * time.Second
+	sweepInterval = 2 * time.Second
+)
+
+// StartSweeper runs SweepOrphans every sweepInterval until ctx ends.
+func StartSweeper(ctx context.Context, store *tasks.Store, runner *Runner, runsRoot string) {
+	go func() {
+		t := time.NewTicker(sweepInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				SweepOrphans(ctx, store, runner, runsRoot, orphanGrace, cancelGrace, time.Now())
+			}
+		}
+	}()
+}
+
+// SweepOrphans ends every Starting/Running task that no Run call or adopted
+// process owns and whose recorded process (if any) is gone, once it has been
+// quiet for grace (cancelGrace when cancellation was requested). Outcome:
+// cancel requested -> cancelled; a stdout "complete" event -> succeeded with
+// the summary recorded; otherwise failed with outcome process_failed. It
+// never signals anything. Reconcile covers restarts; this covers a live
+// daemon whose worker finished but whose terminal write was lost.
+func SweepOrphans(ctx context.Context, store *tasks.Store, runner *Runner, runsRoot string, grace, cancelWait time.Duration, now time.Time) {
+	rows, err := store.ListNonTerminal(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "orchestrator: sweep: list non-terminal tasks: %v\n", err)
+		return
+	}
+	for _, row := range rows {
+		if row.Status != tasks.Starting && row.Status != tasks.Running {
+			continue
+		}
+		if runner.active(row.ID) {
+			continue
+		}
+		if row.PID != nil && row.PGID != nil && row.ProcessStartTicks != nil &&
+			supervisor.VerifiedIdentity(*row.PID, *row.PGID, *row.ProcessStartTicks) {
+			continue // still alive; Reconcile/Run own it
+		}
+		quiet := row.UpdatedAt
+		if row.StartedAt != nil && row.StartedAt.After(quiet) {
+			quiet = *row.StartedAt
+		}
+		wait := grace
+		if row.CancelRequestedAt != nil {
+			wait = cancelWait
+			if row.CancelRequestedAt.After(quiet) {
+				quiet = *row.CancelRequestedAt
+			}
+		}
+		if now.Sub(quiet) < wait {
+			continue
+		}
+		endOrphan(ctx, store, runsRoot, row)
+	}
+}
+
+func endOrphan(ctx context.Context, store *tasks.Store, runsRoot string, row tasks.Task) {
+	id := row.ID
+	// Starting cannot reach Succeeded; every end below goes through Running
+	// except cancel/fail, which Starting allows directly.
+	toRunning := func() bool {
+		if row.Status != tasks.Starting {
+			return true
+		}
+		_, err := store.Transition(ctx, id, tasks.Running, "", nil)
+		return err == nil
+	}
+	if row.CancelRequestedAt != nil {
+		transitionReconciled(ctx, store, id, tasks.Cancelled, row.Result)
+		return
+	}
+	resultText, complete := row.Result, row.CompleteSeen != nil && *row.CompleteSeen
+	if run, ferr := (artifacts.Manager{Root: runsRoot}).FindRun(id); ferr == nil {
+		resultText = run.Dir
+		if data, _, terr := logs.Tail(run.StdoutPath, logs.MaxProgressReadBytes); terr == nil {
+			if p := logs.ParseProgress(data); p.Complete {
+				complete = true
+				summary := tasks.OutcomeSummary{
+					FinalText: p.LastAssistantText, CompleteSeen: true,
+					TotalTokens: p.TotalTokens, InputTokens: p.InputTokens, OutputTokens: p.OutputTokens,
+					CacheReadTokens: p.CacheReadTokens, CacheWriteTokens: p.CacheWriteTokens, CostUSD: p.CostUSD,
+					LastEventAt: time.Now().UTC(),
+				}
+				if row.FinalText != "" {
+					summary.FinalText = row.FinalText
+				}
+				if _, rerr := store.RecordOutcomeSummary(ctx, id, summary); rerr != nil {
+					fmt.Fprintf(os.Stderr, "orchestrator: sweep: task %s: record outcome summary: %v\n", id, rerr)
+				}
+			}
+		}
+	}
+	if complete {
+		if toRunning() {
+			transitionReconciled(ctx, store, id, tasks.Succeeded, resultText)
+		}
+		return
+	}
+	if _, ferr := store.RecordFailure(ctx, id, "process_failed: worker process is gone and no complete event was recorded"); ferr != nil {
+		fmt.Fprintf(os.Stderr, "orchestrator: sweep: task %s: record failure: %v\n", id, ferr)
+	}
+	transitionReconciled(ctx, store, id, tasks.Failed, resultText)
 }

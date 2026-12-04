@@ -4,7 +4,6 @@ package orchestrator
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,7 +29,7 @@ func openReconcileStore(t *testing.T) *tasks.Store {
 	// overlap between this test's own polling and Reconcile's background
 	// await/report goroutine retries instead of immediately returning
 	// SQLITE_BUSY.
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "reconcile.db")+"?_busy_timeout=5000")
+	db, err := tasks.OpenDB(filepath.Join(t.TempDir(), "reconcile.db"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

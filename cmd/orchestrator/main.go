@@ -300,6 +300,10 @@ func newServer(config serverConfig) (server *mcp.Server, startRetention func(con
 		db.Close()
 		return nil, nil, nil, nil, fmt.Errorf("reconcile persisted process state: %w", err)
 	}
+	// Backstop for rows no Run call or adopted process owns (a lost terminal
+	// write): ends them as cancelled / succeeded / failed instead of leaving
+	// them in starting or running forever.
+	orchestrator.StartSweeper(context.Background(), store, runner, config.runsDir)
 	sched, err := scheduler.New(store, runner, config.maxConcurrent, config.maxConcurrent)
 	if err != nil {
 		db.Close()
@@ -317,7 +321,7 @@ func newServer(config serverConfig) (server *mcp.Server, startRetention func(con
 	if startedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
-	info := scheduler.ServerInfo{RecipeRoot: config.recipeRoot, Workdir: config.workdir, RunsDir: config.runsDir, GooseBinary: config.gooseBinary, GooseVersion: gooseVersion, MaxTurns: config.maxTurns, MaxTurnsCeiling: config.maxTurnsCeiling, TimeoutCeilingSeconds: config.timeoutCeilingSeconds, MaxConcurrent: config.maxConcurrent, MailboxEnabled: config.mailboxExtensionBinary != "", OutputLimit: config.outputLimit, RunsMaxAge: config.retention.MaxAge, RunsMaxCount: config.retention.MaxCount, GPOVersion: gpoVersion, GPOCommit: gpoCommit, DaemonStartedAt: startedAt}
+	info := scheduler.ServerInfo{RecipeRoot: config.recipeRoot, Workdir: config.workdir, RunsDir: config.runsDir, GooseBinary: config.gooseBinary, GooseVersion: gooseVersion, MaxTurns: config.maxTurns, MaxTurnsCeiling: config.maxTurnsCeiling, TimeoutCeilingSeconds: config.timeoutCeilingSeconds, MaxConcurrent: config.maxConcurrent, MailboxEnabled: config.mailboxExtensionBinary != "", OutputLimit: config.outputLimit, RunsMaxAge: config.retention.MaxAge, RunsMaxCount: config.retention.MaxCount, GPOVersion: gpoVersion, GPOCommit: gpoCommit, DaemonStartedAt: startedAt, DBPath: config.dbPath, RunsSweepInterval: config.sweepInterval, MailboxExtensionBinary: config.mailboxExtensionBinary, MailboxSocket: config.mailboxSocket, InstructionsProviders: config.instructionsProviders, InstructionsFoldUnpinned: config.instructionsFoldUnpinned}
 	// The launcher's own Config is the parameter validator, so admission and
 	// the eventual argv are governed by one contract against one recipe root.
 	service, err := scheduler.NewService(store, sched, func() string { return fmt.Sprintf("task-%d", time.Now().UTC().UnixNano()) }, config.runsDir, scheduler.WithParameterValidator(launcher.Config), scheduler.WithServerInfo(info))

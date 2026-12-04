@@ -91,7 +91,13 @@ type ServerInfo struct {
 	RunsMaxCount          int
 	GPOVersion, GPOCommit string
 	DaemonStartedAt       time.Time
-	Queued, Running       int
+	// Remaining effective start-up flags, reported so a client can detect
+	// that a daemon it did not start runs with different settings.
+	DBPath, MailboxExtensionBinary, MailboxSocket string
+	RunsSweepInterval                             time.Duration
+	InstructionsProviders                         []string
+	InstructionsFoldUnpinned                      bool
+	Queued, Running                               int
 }
 
 func WithServerInfo(info ServerInfo) Option {

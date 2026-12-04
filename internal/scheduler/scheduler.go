@@ -4,6 +4,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/local/goose-process-orchestrator/internal/tasks"
 )
@@ -62,11 +63,27 @@ func (s *Scheduler) Enqueue() { s.jobs <- struct{}{} }
 
 func (s *Scheduler) worker() {
 	for range s.jobs {
-		task, err := s.store.Claim(context.Background())
+		task, err := s.claim()
 		s.Release()
 		if err != nil || task == nil || s.runner == nil {
 			continue
 		}
 		s.runner.Run(context.Background(), *task)
 	}
+}
+
+// claim retries a failed Claim a few times: dropping the job token on a
+// transient store error would leave the queued row with nothing to claim it.
+func (s *Scheduler) claim() (*tasks.Task, error) {
+	var (
+		task *tasks.Task
+		err  error
+	)
+	for attempt := 0; attempt < 5; attempt++ {
+		if task, err = s.store.Claim(context.Background()); err == nil {
+			return task, nil
+		}
+		time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
+	}
+	return task, err
 }
