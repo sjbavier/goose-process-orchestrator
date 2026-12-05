@@ -73,6 +73,7 @@ extensions:
       - '20'
       - --max-turns
       - '25'
+      - --replace-stale-idle
     envs:
       GOOSE_MODE: auto
     env_keys: []
@@ -98,6 +99,8 @@ Details live in the projects repository (https://github.com/sjbavier/projects): 
 ## 5. Restart to pick it up
 
 Restart Goose Desktop, or start a fresh `goose session`/`goose run` — extensions are read at startup. You should now see ten new tools available: `server_info`, `spawn` ("Queue an approved recipe"), `status`, `result`, `wait` (bounded server-side waiting; default 240 seconds, maximum 280, safely below this config's 300-second extension timeout), `cancel`, `list` (rediscover a lost task ID), `logs` (bounded tail of a task's captured stdout/stderr, while it's still running or after), `progress` (parsed message-event count, last assistant text, provider/model, tokens/cost — see the root README for the message-event-count caveat and the secret-leakage warning), and `send_message` (queue a running task an instruction, delivered at its next checkpoint — see "Task mailbox" in the root README, and step 6 below if you also want spawned agents themselves to read/send mailbox messages).
+
+**Moving a running daemon onto a newly installed binary.** `--replace-stale-idle` (in the args above; default off) makes each shim compare the installed `--orchestrator-binary`'s build revision with the daemon's `gpo_commit` and, if they differ and the daemon has no queued or running tasks, SIGTERM it and start the new build with the *daemon's own* flags (never the shim's). A busy daemon is left alone with a stderr warning. To do it by hand once idle: `goose-mcp-shim --socket S --orchestrator-binary B --recipe-root R --restart-daemon` (add `--if-stale` to restart only when the build differs). It refuses dirty (`vcs.modified`) or unreadable binaries and daemons too old to report `pid`/every flag; stop those manually. Details: README "mcp-shim flag comparison".
 
 ## 6. Optional: let spawned agents read and send mailbox messages
 

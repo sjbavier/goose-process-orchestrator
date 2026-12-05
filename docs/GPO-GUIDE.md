@@ -134,12 +134,17 @@ Goose drops a recipe's `instructions` for `claude-acp` and `codex-acp`; so does
  write runs/<id>/recipe.rendered.yaml      run original recipe unchanged
    prompt = instructions + "---" + prompt   instructions_mechanism = native
    (no instructions, no parameters)         (or "none" if recipe has none)
- run it with no --params
+ run it WITH the task's --params (declared parameters
+ survive in the rendered file, so wrappers such as
+ goose-sandboxed still see e.g. repo_root)
  instructions_mechanism = prompt-prefix
 ```
 
 - Flag: `--instructions-providers` (default `claude-acp,codex-acp`, `none`
   disables). `mcp-shim` forwards it to an orchestrator it auto-starts.
+- Task parameters are passed to `goose run` as `--params key=value` on both the
+  native and the fold path. The fold path used to omit them, which hid
+  `repo_root` from a sandbox wrapper; it no longer does.
 - The original recipe file, its hash, and the allowlist are untouched.
 - Provider comes from the rendered `settings.goose_provider`, else `GOOSE_PROVIDER`.
 - `--instructions-fold-unpinned` (default off): when no provider resolves, fold
@@ -162,6 +167,36 @@ listening, `mcp-shim` compares its own flags with the daemon's `server_info`
 prints one stderr line per differing flag; the daemon's values still apply.
 `--require-flags-match` makes the shim exit non-zero instead. `server_info`
 now reports every effective start-up flag, so you can also check by hand.
+
+**Replacing a stale idle daemon (`--replace-stale-idle`).** Installing a new
+orchestrator binary does nothing to a daemon that is already running. With
+`--replace-stale-idle` (default off) the shim, before relaying, reads the
+installed binary's `vcs.revision` from `--orchestrator-binary` and compares it
+with the daemon's `gpo_commit`. If they differ, it SIGTERMs the daemon (by the
+`pid` the daemon reports, after checking `/proc` shows that pid is this
+orchestrator binary serving this socket; never by name, never SIGKILL) and
+starts the new one on the same socket.
+
+- **It never changes flags.** The replacement is started with the *daemon's own*
+  effective flags rebuilt from `server_info`, not the shim's, and the shim
+  verifies the new daemon's `gpo_commit` and every flag afterwards (non-zero
+  exit on any mismatch). A stale or differently configured shim can change the
+  daemon's binary, never its configuration. Environment is inherited from the
+  shim that performs the replacement, as with any auto-start.
+- **It refuses when busy.** With any queued or running task (re-checked right
+  before the stop), a dirty (`vcs.modified=true`) or unreadable binary, a daemon
+  too old to report every flag or its `pid`, or a failed pid check, it warns on
+  stderr and relays to the existing daemon unchanged. Tasks are never drained
+  or cancelled.
+- **Concurrent shims** serialize on an exclusive `flock` of `<socket>.replace.lock`;
+  the loser re-reads `server_info` and skips if the daemon is already current.
+- **Manual fallback.** When refused for being busy, let the tasks finish (or
+  cancel them), then run `mcp-shim --socket S --orchestrator-binary B --recipe-root R --restart-daemon`
+  (a plain restart on unchanged flags, idle only; prints before/after
+  `gpo_commit` and `daemon_started_at`, exits non-zero if refused). Add
+  `--if-stale` to restart only when the build differs.
+
+Recommended Goose extension args: your usual shim args plus `--replace-stale-idle`.
 
 ## 6. Dispatch guarantees at a glance
 
@@ -201,4 +236,5 @@ within a few seconds.
 | `stalled_max_turns` | raise `max_turns` (≤ ceiling) or fix the recipe loop |
 | `instructions_mechanism` missing | older orchestrator not restarted, or feature disabled |
 | launch fails with "render recipe" | `goose run --render-recipe` failed; run it by hand with the same `--params` |
+| `mcp-shim: warning: not replacing the daemon: daemon is busy ...` | `--replace-stale-idle` refused; finish/cancel tasks, then `mcp-shim --restart-daemon` |
 | `unknown` status after restart | process identity could not be verified; pid is never signalled |

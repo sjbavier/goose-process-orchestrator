@@ -514,6 +514,36 @@ flags an older daemon does not report are listed as "not compared". Pass
 on a mismatch, or when the comparison itself cannot be made. Matching flags
 print nothing.
 
+**Replacing a stale idle daemon (`--replace-stale-idle`).** Installing a new
+orchestrator binary does nothing to a daemon that is already running. With
+`--replace-stale-idle` (default off) the shim, before relaying, reads the
+installed binary's `vcs.revision` from `--orchestrator-binary` and compares it
+with the daemon's `gpo_commit`. If they differ, it SIGTERMs the daemon (by the
+`pid` the daemon reports, after checking `/proc` shows that pid is this
+orchestrator binary serving this socket; never by name, never SIGKILL) and
+starts the new one on the same socket.
+
+- **It never changes flags.** The replacement is started with the *daemon's own*
+  effective flags rebuilt from `server_info`, not the shim's, and the shim
+  verifies the new daemon's `gpo_commit` and every flag afterwards (non-zero
+  exit on any mismatch). A stale or differently configured shim can change the
+  daemon's binary, never its configuration. Environment is inherited from the
+  shim that performs the replacement, as with any auto-start.
+- **It refuses when busy.** With any queued or running task (re-checked right
+  before the stop), a dirty (`vcs.modified=true`) or unreadable binary, a daemon
+  too old to report every flag or its `pid`, or a failed pid check, it warns on
+  stderr and relays to the existing daemon unchanged. Tasks are never drained
+  or cancelled.
+- **Concurrent shims** serialize on an exclusive `flock` of `<socket>.replace.lock`;
+  the loser re-reads `server_info` and skips if the daemon is already current.
+- **Manual fallback.** When refused for being busy, let the tasks finish (or
+  cancel them), then run `mcp-shim --socket S --orchestrator-binary B --recipe-root R --restart-daemon`
+  (a plain restart on unchanged flags, idle only; prints before/after
+  `gpo_commit` and `daemon_started_at`, exits non-zero if refused). Add
+  `--if-stale` to restart only when the build differs.
+
+Recommended Goose extension args: your usual shim args plus `--replace-stale-idle`.
+
 The client's actual stdio child is `mcp-shim`, not `orchestrator`. The first
 client to connect through the shim causes an orchestrator to auto-start; every
 later client (another shim invocation, including a second one launched

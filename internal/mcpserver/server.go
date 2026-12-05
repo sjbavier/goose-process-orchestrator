@@ -74,6 +74,9 @@ type ServerInfoOutput struct {
 	GPOVersion            string `json:"gpo_version,omitempty"`
 	GPOCommit             string `json:"gpo_commit,omitempty"`
 	DaemonStartedAt       string `json:"daemon_started_at"`
+	// Pid is the daemon's own process id, so mcp-shim --replace-stale-idle can
+	// signal exactly this process (after verifying it) instead of searching by name.
+	Pid int `json:"pid"`
 	// Effective start-up flags not reported above. Together with the fields
 	// above they let mcp-shim compare its own flags with this daemon's.
 	DBPath                   string   `json:"db_path"`
@@ -322,7 +325,7 @@ func New(service Service) (*mcp.Server, error) {
 		if e != nil {
 			return nil, ServerInfoOutput{}, fmt.Errorf("server_info: %w", e)
 		}
-		return nil, ServerInfoOutput{RecipeRoot: info.RecipeRoot, Workdir: info.Workdir, RunsDir: info.RunsDir, GooseBinary: info.GooseBinary, GooseVersion: info.GooseVersion, MaxTurns: info.MaxTurns, MaxTurnsCeiling: info.MaxTurnsCeiling, TimeoutCeilingSeconds: info.TimeoutCeilingSeconds, MaxConcurrent: info.MaxConcurrent, Queued: info.Queued, Running: info.Running, MailboxEnabled: info.MailboxEnabled, OutputLimit: info.OutputLimit, RunsMaxAge: info.RunsMaxAge.String(), RunsMaxCount: info.RunsMaxCount, GPOVersion: info.GPOVersion, GPOCommit: info.GPOCommit, DaemonStartedAt: info.DaemonStartedAt.Format(time.RFC3339), DBPath: info.DBPath, RunsSweepInterval: info.RunsSweepInterval.String(), MailboxExtensionBinary: info.MailboxExtensionBinary, MailboxSocket: info.MailboxSocket, InstructionsProviders: append([]string{}, info.InstructionsProviders...), InstructionsFoldUnpinned: info.InstructionsFoldUnpinned}, nil
+		return nil, ServerInfoOutput{RecipeRoot: info.RecipeRoot, Workdir: info.Workdir, RunsDir: info.RunsDir, GooseBinary: info.GooseBinary, GooseVersion: info.GooseVersion, MaxTurns: info.MaxTurns, MaxTurnsCeiling: info.MaxTurnsCeiling, TimeoutCeilingSeconds: info.TimeoutCeilingSeconds, MaxConcurrent: info.MaxConcurrent, Queued: info.Queued, Running: info.Running, MailboxEnabled: info.MailboxEnabled, OutputLimit: info.OutputLimit, RunsMaxAge: info.RunsMaxAge.String(), RunsMaxCount: info.RunsMaxCount, GPOVersion: info.GPOVersion, GPOCommit: info.GPOCommit, DaemonStartedAt: info.DaemonStartedAt.Format(time.RFC3339), Pid: info.Pid, DBPath: info.DBPath, RunsSweepInterval: info.RunsSweepInterval.String(), MailboxExtensionBinary: info.MailboxExtensionBinary, MailboxSocket: info.MailboxSocket, InstructionsProviders: append([]string{}, info.InstructionsProviders...), InstructionsFoldUnpinned: info.InstructionsFoldUnpinned}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{Name: "spawn", Description: "Queue an approved recipe. Optional max_turns overrides the server's default turn limit. Optional timeout_seconds bounds wall-clock time from process start (status timed_out on expiry). Optional parameters supplies declared strings. Optional file_parameters supplies bounded UTF-8 content that is persisted unencrypted and materialized as private run files; never pass secrets. Optional inbox_policy selects \"controller_only\" (default) or \"open\"."}, func(ctx context.Context, _ *mcp.CallToolRequest, in SpawnInput) (*mcp.CallToolResult, TaskOutput, error) {
 		// A client transport/request lifecycle is not task ownership. Detach only

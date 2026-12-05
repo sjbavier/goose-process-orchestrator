@@ -91,6 +91,7 @@ type ServerInfo struct {
 	RunsMaxCount          int
 	GPOVersion, GPOCommit string
 	DaemonStartedAt       time.Time
+	Pid                   int
 	// Remaining effective start-up flags, reported so a client can detect
 	// that a daemon it did not start runs with different settings.
 	DBPath, MailboxExtensionBinary, MailboxSocket string
