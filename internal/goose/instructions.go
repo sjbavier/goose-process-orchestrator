@@ -31,9 +31,10 @@ var DefaultInstructionsProviders = []string{"claude-acp", "codex-acp"}
 // foldInstructions renders the recipe with the request's parameters (the same
 // substitution the worker would get), and when its provider is listed, writes
 // a derived recipe into runDir whose prompt carries the instructions. It
-// returns the recipe path to run, whether the request's params are still to be
-// passed, and the mechanism. The original recipe is never modified.
-func (c Config) foldInstructions(recipe, runDir, childDir string, params map[string]string) (path string, passParams bool, mechanism string, err error) {
+// returns the recipe path to run and the mechanism. The caller still passes the
+// request's params to goose (the derived recipe declares none, which goose
+// tolerates), so wrappers such as goose-sandboxed can read repo_root. The original recipe is never modified.
+func (c Config) foldInstructions(recipe, runDir, childDir string, params map[string]string) (path, mechanism string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), renderTimeout)
 	defer cancel()
 	args := append([]string{"run", "--recipe", recipe, "--render-recipe"}, parameterArgs(params)...)
@@ -42,15 +43,15 @@ func (c Config) foldInstructions(recipe, runDir, childDir string, params map[str
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", false, "", fmt.Errorf("%w: render recipe: %v: %s", ErrRecipeSchema, err, strings.TrimSpace(stderr.String()))
+		return "", "", fmt.Errorf("%w: render recipe: %v: %s", ErrRecipeSchema, err, strings.TrimSpace(stderr.String()))
 	}
 	var doc map[string]any
 	if err := yaml.Unmarshal(stdout.Bytes(), &doc); err != nil {
-		return "", false, "", fmt.Errorf("%w: parse rendered recipe: %v", ErrRecipeSchema, err)
+		return "", "", fmt.Errorf("%w: parse rendered recipe: %v", ErrRecipeSchema, err)
 	}
 	instructions, _ := doc["instructions"].(string)
 	if strings.TrimSpace(instructions) == "" {
-		return recipe, true, InstructionsNone, nil
+		return recipe, InstructionsNone, nil
 	}
 	provider := os.Getenv("GOOSE_PROVIDER")
 	if settings, ok := doc["settings"].(map[string]any); ok {
@@ -61,7 +62,7 @@ func (c Config) foldInstructions(recipe, runDir, childDir string, params map[str
 	// An unresolved provider is folded only on explicit opt-in; a resolved one
 	// is always matched against the list.
 	if !(provider == "" && c.InstructionsFoldUnpinned) && !contains(c.InstructionsProviders, provider) {
-		return recipe, true, InstructionsNative, nil
+		return recipe, InstructionsNative, nil
 	}
 	prompt, _ := doc["prompt"].(string)
 	delete(doc, "instructions")
@@ -71,13 +72,13 @@ func (c Config) foldInstructions(recipe, runDir, childDir string, params map[str
 	doc["prompt"] = "Follow these instructions for this entire task:\n\n" + strings.TrimSpace(instructions) + "\n\n---\n\n" + prompt
 	out, err := yaml.Marshal(doc)
 	if err != nil {
-		return "", false, "", err
+		return "", "", err
 	}
 	path = filepath.Join(runDir, derivedRecipeName)
 	if err := os.WriteFile(path, out, 0o600); err != nil {
-		return "", false, "", err
+		return "", "", err
 	}
-	return path, false, InstructionsPromptPrefix, nil
+	return path, InstructionsPromptPrefix, nil
 }
 
 func contains(list []string, s string) bool {
