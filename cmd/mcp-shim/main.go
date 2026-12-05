@@ -44,6 +44,9 @@ func main() {
 	instructionsFoldUnpinned := flag.Bool("instructions-fold-unpinned", false, "also fold recipe instructions when no provider resolves, forwarded to an auto-started orchestrator")
 	outputLimit := flag.Int64("output-limit", artifacts.DefaultOutputLimit, "maximum bytes of a spawned recipe's stdout captured to disk, forwarded to an auto-started orchestrator; must be positive")
 	requireFlagsMatch := flag.Bool("require-flags-match", false, "exit non-zero when this shim's flags differ from the already-running orchestrator's (or cannot be compared), instead of only warning on stderr")
+	replaceStaleIdle := flag.Bool("replace-stale-idle", false, "before relaying, if the running daemon's build differs from --orchestrator-binary and the daemon is idle, replace it with the installed build using the DAEMON's own flags (never this shim's); a busy daemon is left alone with a warning")
+	restartDaemon := flag.Bool("restart-daemon", false, "one-shot: restart an idle daemon on the installed build with its own flags, print before/after, and exit (no relay)")
+	ifStale := flag.Bool("if-stale", false, "with --restart-daemon: restart only when the daemon's build differs from the installed one")
 	flag.Parse()
 
 	if *socket == "" {
@@ -85,7 +88,18 @@ func main() {
 		instructionsFoldUnpinned: *instructionsFoldUnpinned,
 		outputLimit:              *outputLimit,
 	}
-	if err := run(*socket, *orchestratorBinary, forwarded, *requireFlagsMatch); err != nil {
+	if *restartDaemon {
+		if err := runRestartDaemon(newProdReplacer(*socket, *orchestratorBinary, os.Stderr), *ifStale, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	var rep *replacer
+	if *replaceStaleIdle {
+		rep = newProdReplacer(*socket, *orchestratorBinary, os.Stderr)
+	}
+	if err := run(*socket, *orchestratorBinary, forwarded, *requireFlagsMatch, rep); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -109,7 +123,9 @@ type orchestratorFlags struct {
 	outputLimit                              int64
 }
 
-func run(socket, orchestratorBinary string, forwarded orchestratorFlags, strict bool) error {
+// rep is nil unless --replace-stale-idle was given; with nil, behavior is
+// exactly the original: auto-start with this shim's flags, warn-only check.
+func run(socket, orchestratorBinary string, forwarded orchestratorFlags, strict bool, rep *replacer) error {
 	conn, err := dial(socket)
 	if err != nil {
 		if _, err := autoStart(orchestratorBinary, socket, forwarded); err != nil {
@@ -118,6 +134,19 @@ func run(socket, orchestratorBinary string, forwarded orchestratorFlags, strict 
 		conn, err = dialWithBackoff(socket, 5*time.Second)
 		if err != nil {
 			return fmt.Errorf("dial %q after auto-start: %w", socket, err)
+		}
+	}
+	if rep != nil {
+		// No MCP session has started on conn, so it can be dropped and
+		// re-dialed against whichever daemon is current after the check.
+		conn.Close()
+		if res, err := replaceDaemon(rep, replaceIfStale); err != nil {
+			return fmt.Errorf("--replace-stale-idle: %w", err)
+		} else if res.Replaced {
+			fmt.Fprintf(os.Stderr, "mcp-shim: replaced daemon: gpo_commit %v -> %v (flags unchanged)\n", res.Before["gpo_commit"], res.Post["gpo_commit"])
+		}
+		if conn, err = dialWithBackoff(socket, 5*time.Second); err != nil {
+			return fmt.Errorf("dial %q after replace check: %w", socket, err)
 		}
 	}
 	defer conn.Close()
