@@ -136,16 +136,14 @@ func (c Config) Build(r Request) (Launch, error) {
 		}
 		childDir = workdir
 	}
-	runRecipe, passParams, mechanism := recipe, true, ""
+	runRecipe, mechanism := recipe, ""
 	if len(c.InstructionsProviders) > 0 || c.InstructionsFoldUnpinned {
-		if runRecipe, passParams, mechanism, err = c.foldInstructions(recipe, runDir, childDir, r.Parameters); err != nil {
+		if runRecipe, mechanism, err = c.foldInstructions(recipe, runDir, childDir, r.Parameters); err != nil {
 			return Launch{}, err
 		}
 	}
 	args := []string{"run", "--recipe", runRecipe, "--no-session", "--max-turns", fmt.Sprint(c.MaxTurns), "--quiet", "--output-format", "stream-json"}
-	if passParams {
-		args = append(args, parameterArgs(r.Parameters)...)
-	}
+	args = append(args, parameterArgs(r.Parameters)...)
 	// An interactive approval mode aborts tool calls in headless workers.
 	launch := Launch{Binary: c.Binary, Dir: childDir, Args: args, Env: []string{"GOOSE_MODE=auto"}, RecipeSHA256: recipeSHA, InstructionsMechanism: mechanism}
 	// Attach the mailbox and forward its token only when fully configured.

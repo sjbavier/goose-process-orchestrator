@@ -64,8 +64,8 @@ func TestInstructionsFoldedForListedProviders(t *testing.T) {
 		if l.Args[2] != derived {
 			t.Fatalf("%s: --recipe = %q, want derived %q", provider, l.Args[2], derived)
 		}
-		if strings.Contains(strings.Join(l.Args, " "), "--params") {
-			t.Fatalf("%s: derived recipe must not receive --params: %v", provider, l.Args)
+		if !strings.Contains(strings.Join(l.Args, " "), "--params p=v") {
+			t.Fatalf("%s: derived recipe must still receive --params: %v", provider, l.Args)
 		}
 		data, _ := os.ReadFile(derived)
 		if !strings.Contains(string(data), "ZEBRA-RULE") || !strings.Contains(string(data), "do the thing") || strings.Contains(string(data), "\ninstructions:") {
@@ -116,7 +116,7 @@ func TestInstructionsFoldUnpinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(data)
-	if l.Args[2] != derived || strings.Contains(strings.Join(l.Args, " "), "--params") ||
+	if l.Args[2] != derived || !strings.Contains(strings.Join(l.Args, " "), "--params p=v") ||
 		!strings.Contains(got, "ZEBRA-RULE") || !strings.Contains(got, "do the thing") ||
 		strings.Contains(got, "\ninstructions:") || strings.Contains(got, "parameters:") ||
 		strings.Index(got, "ZEBRA-RULE") > strings.Index(got, "do the thing") {
@@ -137,5 +137,41 @@ func TestInstructionsFoldUnpinned(t *testing.T) {
 	// flag on with --instructions-providers none still folds unpinned only
 	if l, _ := buildWithRenderFold(t, "", "ZEBRA-RULE", nil, true); l.InstructionsMechanism != InstructionsPromptPrefix {
 		t.Fatalf("providers none: mechanism = %q", l.InstructionsMechanism)
+	}
+}
+
+func TestFoldPathKeepsParams(t *testing.T) {
+	t.Setenv("GOOSE_PROVIDER", "")
+	root := t.TempDir()
+	recipe := filepath.Join(root, "r.yaml")
+	if err := os.WriteFile(recipe, []byte("prompt: x\nparameters:\n- key: feature_slug\n  input_type: string\n  requirement: optional\n  default: d\n- key: repo_root\n  input_type: string\n  requirement: optional\n  default: d\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := func(rendered string, providers []string, params map[string]string) Launch {
+		t.Helper()
+		l, err := Config{Binary: fakeRenderGoose(t, rendered), RecipeRoot: root, MaxTurns: 3, InstructionsProviders: providers}.Build(Request{Recipe: recipe, RunDir: t.TempDir(), Parameters: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	params := map[string]string{"feature_slug": "f", "repo_root": "/r"}
+	want := []string{"--params", "feature_slug=f", "--params", "repo_root=/r"}
+	fold := "title: t\nprompt: p\ninstructions: I\nsettings:\n  goose_provider: claude-acp\n"
+	native := "title: t\nprompt: p\ninstructions: I\nsettings:\n  goose_provider: openai\n"
+
+	l := build(fold, DefaultInstructionsProviders, params)
+	if l.InstructionsMechanism != InstructionsPromptPrefix || filepath.Base(l.Args[2]) != derivedRecipeName {
+		t.Fatalf("fold: %v", l.Args)
+	}
+	if got := strings.Join(l.Args[9:], " "); got != strings.Join(want, " ") {
+		t.Fatalf("fold params = %q", got)
+	}
+	n := build(native, DefaultInstructionsProviders, params)
+	if n.InstructionsMechanism != InstructionsNative || strings.Join(n.Args[9:], " ") != strings.Join(want, " ") || n.Args[2] != recipe {
+		t.Fatalf("native: %v", n.Args)
+	}
+	if l := build(fold, DefaultInstructionsProviders, nil); strings.Contains(strings.Join(l.Args, " "), "--params") {
+		t.Fatalf("no params: %v", l.Args)
 	}
 }

@@ -76,6 +76,8 @@ passing a wrapper script as `--goose-binary`. The wrapper (`goose-sandboxed`)
 execs the real `goose` under bubblewrap with identical arguments and
 environment. Only the task's `repo_root`, the run directory, and goose/provider
 state are writable; `$HOME` is otherwise an empty tmpfs. GPO itself is unchanged.
+The task's parameters (including `repo_root`) are passed as `--params` on both
+the native and the instructions-fold paths, so the wrapper binds `repo_root` either way.
 
 Limits: the network is shared (no network filtering), provider credentials
 remain visible to the worker, and this is Linux only. It is not a complete
