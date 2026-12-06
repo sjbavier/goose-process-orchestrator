@@ -33,13 +33,18 @@ const requirementRequired = "required"
 // only string values have a proven argv and persistence contract.
 const declaredInputTypeString = "string"
 
+// declaredInputTypeSelect is also supplied as a plain string, but only one of
+// the recipe's declared options is accepted.
+const declaredInputTypeSelect = "select"
+
 // Declaration is one parameter a recipe declares. Only the fields this
 // admission check needs are decoded; every other recipe field is ignored, and
 // the recipe is never re-serialized or executed by this package.
 type Declaration struct {
-	Key         string `yaml:"key"`
-	InputType   string `yaml:"input_type"`
-	Requirement string `yaml:"requirement"`
+	Key         string   `yaml:"key"`
+	InputType   string   `yaml:"input_type"`
+	Requirement string   `yaml:"requirement"`
+	Options     []string `yaml:"options"`
 }
 
 // recipeSchema is the minimal view of a recipe document.
@@ -177,8 +182,14 @@ func validateAgainstDeclarations(declarations []Declaration, params, files map[s
 		if !ok {
 			return fmt.Errorf("%w: key %q is not declared by this recipe (declared: %s)", ErrInvalidParameters, key, declaredKeyList(declarations))
 		}
-		if declaration.InputType != "" && declaration.InputType != declaredInputTypeString {
-			return fmt.Errorf("%w: key %q is declared as input_type %q, and only %q values can be supplied", ErrInvalidParameters, key, declaration.InputType, declaredInputTypeString)
+		switch declaration.InputType {
+		case "", declaredInputTypeString:
+		case declaredInputTypeSelect:
+			if !containsString(declaration.Options, all[key]) {
+				return fmt.Errorf("%w: key %q is a select parameter and value %q is not one of its declared options", ErrInvalidParameters, key, all[key])
+			}
+		default:
+			return fmt.Errorf("%w: key %q is declared as input_type %q, and only %q or %q values can be supplied", ErrInvalidParameters, key, declaration.InputType, declaredInputTypeString, declaredInputTypeSelect)
 		}
 	}
 	for _, declaration := range declarations {
@@ -205,4 +216,13 @@ func declaredKeyList(declarations []Declaration) string {
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, ", ")
+}
+
+func containsString(list []string, v string) bool {
+	for _, item := range list {
+		if item == v {
+			return true
+		}
+	}
+	return false
 }

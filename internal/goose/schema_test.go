@@ -279,3 +279,37 @@ func TestValidateRequestRejectsPromptlessRecipe(t *testing.T) {
 		t.Fatalf("ValidateRequest(with prompt) = %v", err)
 	}
 }
+
+func TestValidateParametersSelectOptions(t *testing.T) {
+	recipe := writeRecipe(t, `parameters:
+  - key: mode
+    input_type: select
+    requirement: optional
+    options: [fast, slow]
+  - key: empty
+    input_type: select
+    requirement: optional
+  - key: count
+    input_type: number
+    requirement: optional
+`)
+	if err := ValidateParameters(recipe, map[string]string{"mode": "fast"}); err != nil {
+		t.Fatalf("declared option rejected: %v", err)
+	}
+	if err := ValidateParameters(recipe, map[string]string{"mode": "other"}); !errors.Is(err, ErrInvalidParameters) {
+		t.Fatalf("undeclared option = %v, want ErrInvalidParameters", err)
+	}
+	if err := ValidateParameters(recipe, map[string]string{"empty": "x"}); !errors.Is(err, ErrInvalidParameters) {
+		t.Fatalf("select without options = %v, want ErrInvalidParameters", err)
+	}
+	if err := ValidateParameters(recipe, map[string]string{"count": "3"}); !errors.Is(err, ErrInvalidParameters) {
+		t.Fatalf("number still must be rejected, got %v", err)
+	}
+	// File-supplied values are validated against the same options.
+	if err := validateAgainstDeclarations([]Declaration{{Key: "mode", InputType: "select", Options: []string{"fast"}}}, nil, map[string]string{"mode": "bad"}); !errors.Is(err, ErrInvalidParameters) {
+		t.Fatalf("file value outside options = %v", err)
+	}
+	if err := validateAgainstDeclarations([]Declaration{{Key: "mode", InputType: "select", Options: []string{"fast"}}}, nil, map[string]string{"mode": "fast"}); err != nil {
+		t.Fatalf("file value in options rejected: %v", err)
+	}
+}
