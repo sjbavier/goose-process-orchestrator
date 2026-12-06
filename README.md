@@ -79,6 +79,8 @@ state are writable; `$HOME` is otherwise an empty tmpfs. GPO itself is unchanged
 The task's parameters (including `repo_root`) are passed as `--params` on both
 the native and the instructions-fold paths, so the wrapper binds `repo_root` either way.
 
+Git identity: because `$HOME` is an empty tmpfs under the wrapper, workers cannot read `~/.gitconfig`. GPO therefore reads the operator's global `git config user.name`/`user.email` at launch and passes them to workers as `GIT_AUTHOR_*`/`GIT_COMMITTER_*` environment variables (skipped if unset, unsafe, or already set). Whether a given wrapper preserves these variables is unverified against a live sandbox.
+
 Limits: the network is shared (no network filtering), provider credentials
 remain visible to the worker, and this is Linux only. It is not a complete
 security boundary.

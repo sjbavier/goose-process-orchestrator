@@ -146,6 +146,7 @@ func (c Config) Build(r Request) (Launch, error) {
 	args = append(args, parameterArgs(r.Parameters)...)
 	// An interactive approval mode aborts tool calls in headless workers.
 	launch := Launch{Binary: c.Binary, Dir: childDir, Args: args, Env: []string{"GOOSE_MODE=auto"}, RecipeSHA256: recipeSHA, InstructionsMechanism: mechanism}
+	launch.Env = append(launch.Env, gitIdentityEnv()...)
 	// Attach the mailbox and forward its token only when fully configured.
 	if c.ExtensionBinary != "" && c.MailboxSocket != "" && r.MailboxToken != "" {
 		launch.Args = append(launch.Args, "--with-extension", fmt.Sprintf("mailbox:%s --socket %s", c.ExtensionBinary, c.MailboxSocket))

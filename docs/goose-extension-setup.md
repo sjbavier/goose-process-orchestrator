@@ -90,6 +90,8 @@ This env var is scoped to the orchestrator daemon process and propagates to ever
 
 **Confining unattended workers (optional).** Because workers run unattended in auto mode, an operator may confine them by passing a wrapper script as `--goose-binary`. The wrapper (`goose-sandboxed`) execs the real `goose` under bubblewrap with identical arguments and environment. Only the task's `repo_root`, the run directory, and goose/provider state are writable; `$HOME` is otherwise an empty tmpfs. GPO itself is unchanged.
 
+Git identity: because `$HOME` is an empty tmpfs under the wrapper, workers cannot read `~/.gitconfig`. GPO therefore reads the operator's global `git config user.name`/`user.email` at launch and passes them to workers as `GIT_AUTHOR_*`/`GIT_COMMITTER_*` environment variables (skipped if unset, unsafe, or already set). Whether a given wrapper preserves these variables is unverified against a live sandbox.
+
 Limits: the network is shared (no network filtering), provider credentials remain visible to the worker, and this is Linux only. It is not a complete security boundary. After any daemon restart, check `server_info.goose_binary`: an auto-starting MCP shim reuses its baked-in flags, so the wrapper may not be the binary in use.
 
 Details live in the projects repository (https://github.com/sjbavier/projects): `.goose/scripts/goose-sandboxed`, `.goose/scripts/goose-sandboxed-selftest`, and `.goose/workflows/gpo-sandbox.md`.
