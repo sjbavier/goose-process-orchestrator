@@ -106,9 +106,8 @@ type WaitOutput struct {
 // the widest-read surface here, and parameter values are request input that a
 // caller already holds, so echoing them only broadens exposure.
 //
-// The fields below RunDir are additive and populated only by the "status"
-// and "result" tools (via outcomeOutput); "spawn" and "cancel" keep their
-// exact previous shape (output), so these are always absent/omitted there.
+// The fields starting with RunDir are populated by "wait", "status", and
+// "result" via outcomeOutput. "spawn" and "cancel" use output for base fields.
 type TaskOutput struct {
 	ID              string `json:"id"`
 	Status          string `json:"status"`
@@ -145,10 +144,9 @@ type TaskOutput struct {
 	// honors them), "none" (recipe has none); absent if not recorded.
 	InstructionsMechanism string `json:"instructions_mechanism,omitempty"`
 	// LeftoverPIDs lists processes still alive in the task's process group
-	// after its leader exited. LeftoverDetection is "ok" (scan ran; an empty
-	// list means none), "unavailable" (platform/scan cannot tell; absence of
-	// pids is NOT evidence of none), or absent (not scanned).
-	LeftoverPIDs      []int  `json:"leftover_pids,omitempty"`
+	// after its leader exited. An "ok" scan includes the list, with [] for
+	// no survivors. Unavailable and unrecorded scans omit the list.
+	LeftoverPIDs      *[]int `json:"leftover_pids,omitempty"`
 	LeftoverDetection string `json:"leftover_detection,omitempty"`
 }
 type ListInput struct {
@@ -240,7 +238,7 @@ func output(t tasks.Task) TaskOutput {
 	return TaskOutput{ID: t.ID, Status: string(t.Status), Result: t.Result, CancelRequested: t.CancelRequestedAt != nil}
 }
 
-// outcomeOutput builds the enriched TaskOutput "status"/"result" return,
+// outcomeOutput builds the enriched TaskOutput for "wait", "status", and "result",
 // straight off the (possibly NULL) task row plus the outcome classification
 // and best-effort run_dir/stderr_tail scheduler.Service.Outcome already
 // resolved. Every field output(t) already sets stays byte-identical.
@@ -264,11 +262,18 @@ func outcomeOutput(r scheduler.OutcomeResult) TaskOutput {
 	out.RecipeSHA256, out.Provider, out.Model = t.RecipeSHA256, t.Provider, t.Model
 	out.TimeoutSeconds = t.TimeoutSeconds
 	out.InstructionsMechanism = t.InstructionsMechanism
-	out.GooseVersion, out.LeftoverPIDs, out.LeftoverDetection = t.GooseVersion, t.LeftoverPIDs, t.LeftoverDetection
+	out.GooseVersion, out.LeftoverDetection = t.GooseVersion, t.LeftoverDetection
 	// A clean scan is only meaningful for a process whose identity was
 	// recorded; without one "ok" would claim a check nothing can vouch for.
 	if t.LeftoverDetection == tasks.LeftoverDetectionOK && (t.PID == nil || t.PGID == nil || t.ProcessStartTicks == nil) {
-		out.LeftoverPIDs, out.LeftoverDetection = nil, tasks.LeftoverDetectionUnavailable
+		out.LeftoverDetection = tasks.LeftoverDetectionUnavailable
+	}
+	if out.LeftoverDetection == tasks.LeftoverDetectionOK {
+		pids := t.LeftoverPIDs
+		if pids == nil {
+			pids = []int{}
+		}
+		out.LeftoverPIDs = &pids
 	}
 	return out
 }

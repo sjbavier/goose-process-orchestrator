@@ -70,6 +70,74 @@ func TestWaitToolPreservesOrderTimeoutAndEnrichment(t *testing.T) {
 	}
 }
 
+func TestWaitToolReportsLeftoverScan(t *testing.T) {
+	pid, pgid, ticks := 10, 10, int64(99)
+	survivors := []int{42, 17}
+	ok := tasks.LeftoverDetectionOK
+	unavailable := tasks.LeftoverDetectionUnavailable
+	for _, tc := range []struct {
+		name       string
+		detection  string
+		pids       []int
+		missing    string
+		wantDetect string
+		wantPIDs   string
+	}{
+		{name: "empty", detection: ok, pids: []int{}, wantDetect: `"ok"`, wantPIDs: "[]"},
+		{name: "nil", detection: ok, wantDetect: `"ok"`, wantPIDs: "[]"},
+		{name: "survivors", detection: ok, pids: survivors, wantDetect: `"ok"`, wantPIDs: "[42,17]"},
+		{name: "unavailable", detection: unavailable, wantDetect: `"unavailable"`},
+		{name: "unrecorded"},
+		{name: "missing PID", detection: ok, pids: survivors, missing: "pid", wantDetect: `"unavailable"`},
+		{name: "missing PGID", detection: ok, pids: survivors, missing: "pgid", wantDetect: `"unavailable"`},
+		{name: "missing start ticks", detection: ok, pids: survivors, missing: "ticks", wantDetect: `"unavailable"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := tasks.Task{
+				ID: "a", Status: tasks.Failed,
+				PID: &pid, PGID: &pgid, ProcessStartTicks: &ticks,
+				LeftoverDetection: tc.detection, LeftoverPIDs: tc.pids,
+			}
+			switch tc.missing {
+			case "pid":
+				task.PID = nil
+			case "pgid":
+				task.PGID = nil
+			case "ticks":
+				task.ProcessStartTicks = nil
+			}
+			f := &waitFakeService{result: scheduler.WaitResult{Tasks: []scheduler.OutcomeResult{{Task: task}}}}
+			res, err := waitSession(t, f).CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "wait", Arguments: map[string]any{"ids": []string{task.ID}},
+			})
+			if err != nil || res.IsError {
+				t.Fatalf("CallTool = (%+v, %v)", res, err)
+			}
+			raw, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Tasks []map[string]json.RawMessage `json:"tasks"`
+			}
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Tasks) != 1 {
+				t.Fatalf("wait returned %d tasks, want 1", len(out.Tasks))
+			}
+			fields := out.Tasks[0]
+			// An empty expectation requires an absent key. JSON null has bytes.
+			if got := string(fields["leftover_detection"]); got != tc.wantDetect {
+				t.Errorf("leftover_detection = %q, want %q", got, tc.wantDetect)
+			}
+			if got := string(fields["leftover_pids"]); got != tc.wantPIDs {
+				t.Errorf("leftover_pids = %q, want %q", got, tc.wantPIDs)
+			}
+		})
+	}
+}
+
 func TestWaitToolRejectsTimeoutBeforeService(t *testing.T) {
 	f := &waitFakeService{result: scheduler.WaitResult{Tasks: []scheduler.OutcomeResult{}}}
 	res, err := waitSession(t, f).CallTool(context.Background(), &mcp.CallToolParams{Name: "wait", Arguments: map[string]any{"ids": []string{"a"}, "timeout_seconds": 281}})
